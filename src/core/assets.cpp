@@ -903,6 +903,11 @@ fs::path AssetManager::ResolvePath(fs::path relativePath) {
 }
 
 fs::path AssetManager::GetPrefDir() {
+    if (char* base = SDL_GetBasePath()) {
+        const fs::path dir = fs::u8path(base);
+        SDL_free(base);
+        if (fs::exists(dir / "portable.txt")) return dir;
+    }
     char* p = SDL_GetPrefPath("grovdata","rodlegacy");
     if (!p) return {};
     fs::path result = fs::u8path(p);

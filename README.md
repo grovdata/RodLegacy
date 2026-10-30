@@ -145,6 +145,11 @@ ninja -C build
 | `--debug` | Debug UI (debug builds) |
 | `--version` | Print the version and exit |
 
+## Portable mode
+
+Put an empty `portable.txt` next to the executable and config, savegames and highscores will be written in that folder instead of the
+user profile (`%APPDATA%`on Windows).
+
 # Tests
 
 ```

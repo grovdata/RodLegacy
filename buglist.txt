@@ -1,0 +1,30 @@
+x SR1DOS The clock is running in cruise mode and drive mode. Is that correct? Does Amiga original do that too? In race its running way too fast, in the cruise scene it makes some sense..
+x Make hill occlusion setting also occlude scenery sprites such as trees
+x Verify that the dos original steering dot is a 
+x Won a pink slips race - you just won a helluva car. But the car hood is suddenly color of the car I just won. incorrect
+x after fastening bolts for manifold, teh screws disappear
+x 4-brl carburetors need two screws but I only get one
+- clickbox for Transmission is weird. this was a chrysler town&country. hover zone seems big but clickzone is below car.
+x when swapping tires, the old jack is still visible in the garage while the new one animates.
+x I wonder if tires rolling in/out has a shadow in the original, investigate
+x Stickers don't seem to work good in dos mode. Cars have a big black box around the sticker.
+x after blowing engine, my hood changed color again
+x Ford t-bird with two racing carbs only show as one line in car info
+x 1932 ford sedan looks wrong with black lines all over it (not a bug: same in DOS original, black dither baked into LIB2 118)
+x when challenge denied (for example road race), the dialog should still show road race choices after the insult
+x cars drive in/out of scenes too slow compared to dos original
+x rodlegacy seems to have way fewer trees scenery compared to dos original
+x car has no shadow at gas station which seems wrong
+x sr1dos guy at diner never animates
+x win game: even if dos it starts playing the amiga winning music
+x win game in garage: paintcan issue with dos, dont do the overlay on paintcan in dos here
+x win game: king street rodders screen is dark text agains black background, i belive bg should be blue and yellow text in dos
+- sr2 dos: almost no scenery on drag race?
+- sr2 dos:  no finish line visible on mulholland?
+- sr2 dos:  car info screen, text x should be like +4px, investigate. Heading line is too high up too
+- sr2 dos: no warning over-rev tone with adlib sound before engine blown but maybe that is like original
+- sr2 dos: gauge needles in wrong place on a shelby 500 and probably a lot of the other models
+
+
+
+- 
