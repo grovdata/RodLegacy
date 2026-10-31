@@ -43,6 +43,11 @@ jobs:
                   submodules: recursive
 
             # buildtype=release: the project defaults to debug, which is all symbols.
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: subprojects/packagecache
+                  key: wraps-${{ hashFiles('subprojects/*.wrap') }}
+
             - run: meson setup builddir --buildtype=release
 
             # TAG names the files; DEBVER goes in the package metadata and must
@@ -157,6 +162,11 @@ jobs:
               with:
                   submodules: recursive
 
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: subprojects/packagecache
+                  key: wraps-${{ hashFiles('subprojects/*.wrap') }}
+
             - run: meson setup builddir --cross-file /cross-mingw.txt --buildtype=release
 
             - name: Derive version string
@@ -195,6 +205,11 @@ jobs:
               with:
                   submodules: recursive
 
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: subprojects/packagecache
+                  key: wraps-${{ hashFiles('subprojects/*.wrap') }}
+
             - name: Build .app and .dmg
               run: scripts/build_macos_app.sh
 
@@ -229,6 +244,11 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   submodules: recursive
+
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: subprojects/packagecache
+                  key: wraps-${{ hashFiles('subprojects/*.wrap') }}
 
             - run: meson setup builddir --cross-file /cross-haiku.txt --buildtype=release
 
