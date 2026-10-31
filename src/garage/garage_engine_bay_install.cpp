@@ -391,6 +391,7 @@ void Garage::StartCarbSlideIn(int carbIndex, const Part& newCarb) {
     Car* car = state.GetCurrentCar();
     if (!car || carbIndex < 0 || carbIndex >= kMaxCarburetors) return;
     pendingCarb[carbIndex] = newCarb;
+    if (engineBay) engineBay->SetPendingCarb(carbIndex, newCarb.partType.carburetorType);
     AmigaLibAsset asset = CarbBodyAsset(newCarb.partType.carburetorType);
     Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
     // Where a carb sits is decided by the manifold under it, not the carb.

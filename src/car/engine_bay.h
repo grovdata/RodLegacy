@@ -53,6 +53,7 @@ private:
     // The engine being fitted, whose block sets the wire and screw spots before the car has it.
     CarEngine_t pendingEngine{};
     bool hasPendingEngine = false;
+    CarburetorType pendingCarb[kMaxCarburetors]{};
 
 public:
     EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback, ZoneHoverCallback zoneHoverCallback = nullptr,
@@ -77,6 +78,7 @@ public:
     SDL_Point GetScrewAnchor(int screwIndex);
     void SetPendingEngine(CarEngine_t type);
     void ClearPendingEngine() { hasPendingEngine = false; }
+    void SetPendingCarb(int mount, CarburetorType type);
     static int GetScrewCount(int partSlot);
     static int GetFirstScrew(int partSlot);
     void SetKnobPosition(int level);

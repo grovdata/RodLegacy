@@ -559,8 +559,12 @@ void EngineBay::SetPartAsset(int partSlot, AmigaLibAsset asset) {
 SDL_Point EngineBay::GetScrewAnchor(int screwIndex) {
     Car* car = state->GetCurrentCar();
     if (!car) return {0, 0};
+    CarburetorType carb = car->GetCarburator().partType.carburetorType;
+    if (const int mount = screwIndex - 3; mount >= 0 && mount < kMaxCarburetors) {
+        carb = car->HasCarburetor(mount) ? car->GetCarburetor(mount).partType.carburetorType : pendingCarb[mount];
+    }
     return EngineBayScrewAnchor(screwIndex, hasPendingEngine ? pendingEngine : car->GetEngineType(),
-                                car->GetManifoldType(), car->GetCarburator().partType.carburetorType);
+                                car->GetManifoldType(), carb);
 }
 
 void EngineBay::SetPendingEngine(CarEngine_t type) {
@@ -572,6 +576,13 @@ void EngineBay::SetPendingEngine(CarEngine_t type) {
         if (Zone* z = engineDialog->GetZone("wire_0")) z->SetRect(db->rect);
     }
     if (Zone* z = engineDialog->GetZone("screw_0")) z->SetRect(EngineBayScrewZone(GetScrewAnchor(0)));
+}
+
+void EngineBay::SetPendingCarb(int mount, CarburetorType type) {
+    pendingCarb[mount] = type;
+    if (!engineDialog) return;
+    const int screw = 3 + mount;
+    if (Zone* z = engineDialog->GetZone("screw_" + std::to_string(screw))) z->SetRect(EngineBayScrewZone(GetScrewAnchor(screw)));
 }
 
 int EngineBay::GetFirstScrew(int partSlot) {
@@ -865,8 +876,8 @@ EngineBayView::EngineBayView(Car& car, State& state, std::function<void()> onClo
     Bitmap* boltBmp = lib(ENGINE_BOLT);
     SDL_Rect boltNatural = boltBmp->GetNaturalSize();
     SDL_Rect boltCrop = {0, 0, boltNatural.w, boltNatural.h / 3};  // seated frame
-    auto addScrew = [&](int screwIndex) {
-        SDL_Point anchor = EngineBayScrewAnchor(screwIndex, engineType, manifoldType, carbType);
+    auto addScrew = [&](int screwIndex, CarburetorType carb) {
+        SDL_Point anchor = EngineBayScrewAnchor(screwIndex, engineType, manifoldType, carb);
         cfg.bitmaps["screw_" + std::to_string(screwIndex)] = {
             boltBmp, {anchor.x, anchor.y - boltCrop.h, boltCrop.w, boltCrop.h}, 5, boltCrop};
     };
@@ -876,21 +887,21 @@ EngineBayView::EngineBayView(Car& car, State& state, std::function<void()> onClo
         Bitmap* wireBmp = lib(ENGINE_WIRE_ATTACHED);
         cfg.bitmaps["engine_body"] = {engineBmp, EngineBodyRect(engineBmp->GetNaturalSize(), engineType), 2};
         cfg.bitmaps["engine_wire"] = {wireBmp, EngineWireRect(wireBmp->GetNaturalSize(), engineType), 3};
-        addScrew(0);
+        addScrew(0, carbType);
     }
     if (car.HasManifold()) {
         Bitmap* manifoldBmp = lib(ManifoldBodyAsset(manifoldType, engineType));
         cfg.bitmaps["manifold_body"] = {manifoldBmp, ManifoldBodyRect(manifoldBmp->GetNaturalSize(), manifoldType), 2};
-        addScrew(1);
-        addScrew(2);
+        addScrew(1, carbType);
+        addScrew(2, carbType);
     }
-    // A shared carb asset is fine: nothing is hidden individually.
-    Bitmap* carbBmp = lib(CarbBodyAsset(carbType));
     for (int i = 0; i < car.GetCarburetorSlots(); i++) {
         if (!car.HasCarburetor(i)) continue;
+        const CarburetorType carb = car.GetCarburetor(i).partType.carburetorType;
+        Bitmap* carbBmp = lib(CarbBodyAsset(carb));
         cfg.bitmaps["carb_body_" + std::to_string(i)] = {
             carbBmp, CarbBodyRect(carbBmp->GetNaturalSize(), manifoldType, engineType, i), 4};
-        addScrew(3 + i);
+        addScrew(3 + i, carb);
     }
 
     dialog = std::make_unique<Dialog>(cfg);
