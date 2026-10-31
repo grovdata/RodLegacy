@@ -40,6 +40,7 @@ private:
 
     Mode mode = Mode::Load;
     SrLibGameScene returnTo = SCENE_GARAGE;
+    void SetHudText(const char* text);
 
     std::vector<Entry> entries;
     // Scanned once in Init(): listing the ADF goes through a temp file and is slow.

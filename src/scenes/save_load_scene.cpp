@@ -91,6 +91,7 @@ void SaveLoadScene::Configure(Mode newMode, SrLibGameScene newReturnTo) {
                                                 : static_cast<int>(entries.size()) - 1);
     }
     SetActiveDialog(listDialog.get());
+    SetHudText("");
     LOG_INFO("SaveLoadScene::Configure: RebuildList %llums, BuildDialog %llums, total %llums",
              (unsigned long long)(t1 - t0), (unsigned long long)(t2 - t1),
              (unsigned long long)(SDL_GetTicks64() - t0));
@@ -216,7 +217,8 @@ void SaveLoadScene::BuildDialog() {
         {kForgetItRect, "Forget it", nullptr, false, 1, ButtonDefaultTextColor,
          ButtonDefaultFillColor, ButtonDefaultBorderColor, true, {}, cfg.font},
     };
-    cfg.zones = {actionZone, forgetZone};
+    // Must be last: first match wins.
+    cfg.zones = {actionZone, forgetZone, Zone("save_load_none", "", cfg.bounds)};
 
     auto placeSprite = [](Bitmap* sprite, const SDL_Rect& at) {
         DialogBitmap db;
@@ -231,7 +233,7 @@ void SaveLoadScene::BuildDialog() {
     if (actionSprite) cfg.bitmaps["action"] = placeSprite(actionSprite, kActionRect);
     if (forgetSprite) cfg.bitmaps["forget"] = placeSprite(forgetSprite, kForgetItRect);
 
-    cfg.onZoneHover = [this](Zone& zone) { this->hud->SetText(zone.GetText().c_str()); };
+    cfg.onZoneHover = [this](Zone& zone) { SetHudText(zone.GetText().c_str()); };
     cfg.onButtonPressed = [this](int index) {
         if (index == 0) Commit();
         else            Leave();
@@ -315,7 +317,6 @@ bool SaveLoadScene::LoadEntry(const Entry& e) {
 void SaveLoadScene::SaveUnderName(const std::string& rawName) {
     const std::string name = TrimSpaces(rawName);
     if (name.empty()) {
-        if (hud) hud->SetText("Type a name first");
         SetActiveDialog(listDialog.get());
         return;
     }
@@ -341,7 +342,6 @@ void SaveLoadScene::WriteSave(const fs::path& target, const std::string& name) {
     if (!state.SaveGameToml(target)) {
         LOG_INFO("SaveLoadScene: save '%s' FAILED", target.string().c_str());
         Configure(mode, returnTo);
-        if (hud) hud->SetText("Save failed");
         return;
     }
     GoTo(returnTo);
@@ -381,6 +381,13 @@ void SaveLoadScene::ConfirmOverwrite(const fs::path& target, const std::string& 
     SetActiveDialog(confirmDialog.get());
 }
 
+void SaveLoadScene::SetHudText(const char* text) {
+    if (!hud) return;
+    hud->SetTextOnly("");
+    const int w = SFont_TextWidth(state.GetAssets().GetMainFont(), text);
+    hud->AddText((GAME_WIDTH - w) / 2, 0, text);
+}
+
 // Hidden, not destroyed: this runs from the dialog's own callback.
 void SaveLoadScene::CancelConfirm() {
     if (confirmDialog) confirmDialog->Hide();
@@ -393,7 +400,6 @@ void SaveLoadScene::Commit() {
     if (index < 0 || index >= static_cast<int>(entries.size())) {
         // ListDialog hides itself on the way here.
         SetActiveDialog(listDialog.get());
-        if (hud) hud->SetText(mode == Mode::Save ? "Pick a slot" : "Pick a game");
         return;
     }
     const Entry e = entries[index];
@@ -407,7 +413,6 @@ void SaveLoadScene::Commit() {
     if (!LoadEntry(e)) {
         LOG_INFO("SaveLoadScene: load '%s' FAILED", e.label.c_str());
         Configure(mode, returnTo);
-        if (hud) hud->SetText("Load failed");
         return;
     }
 
