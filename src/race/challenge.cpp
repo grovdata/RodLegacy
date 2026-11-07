@@ -69,13 +69,13 @@ void Challenge::Reset() {
     tauntOnly          = false;
 }
 
-void Challenge::Taunt() {
+void Challenge::Taunt(bool chicken) {
     if (IsActive()) return;
     step = Step::None;
     dialog.reset();
     insultFromOpponent = false;
     tauntOnly = true;
-    ShowSpeech(GameText::Msg(kInsults[Roll(static_cast<int>(kInsults.size()))]));
+    ShowSpeech(GameText::Msg(chicken ? GameText::CHICKEN : kInsults[Roll(static_cast<int>(kInsults.size()))]));
     insultTimer = 0.0f;
     LOG_INFO("Challenge::Taunt");
 }
@@ -226,7 +226,8 @@ void Challenge::Draw(float deltaTime) {
             if (tauntOnly) { tauntOnly = false; return; }
             // The opponent gets a second look at a bet; the player's own "Forget it" ends things on the spot.
             if (insultFromOpponent && betAttempts < kMaxBetAttempts) {
-                ShowRaceTypeDialog();
+                if (betRace == RaceType::Drag) ShowDragBetDialog();
+                else ShowRoadBetDialog(betRace);
             } else {
                 wantsCarExit = true;
             }
@@ -251,7 +252,8 @@ bool Challenge::RefuseForGas(RaceType type) {
         kind = srrace::RaceKind::Mulholland;
     }
 
-    const int need = srrace::RaceMinimumGas(kind);
+    // DOS Street Rod wants 1.7 gallons for a road race too (race_type 1, fuel < 0x11).
+    const int need = kind == srrace::RaceKind::Road && state.GetAssets().IsDos() ? 17 : srrace::RaceMinimumGas(kind);
     if (need == 0 || car->GetFuelTenths() >= need) {
         return false;
     }
@@ -271,13 +273,15 @@ void Challenge::ShowRaceTypeDialog() {
     const bool sr2 = state.GetAssets().GetGame() == SrGame::SR2;
     std::vector<std::string> options = sr2
         ? std::vector<std::string>{"Drag race", "Mulholland drive", "Aqueduct race", "Forget it"}
-        : std::vector<std::string>{"Road Race", "Drag Race", "Forget it"};
+        : SrLibDosSr1() ? std::vector<std::string>{"Drag race", "Road race", "Forget it"}
+                           : std::vector<std::string>{"Road Race", "Drag Race", "Forget it"};
 
     dialog.reset(MakeDialog(
         options,
         font,
         [this, sr2](int idx) {
             if (!sr2) {
+                if (SrLibDosSr1() && idx < 2) idx = 1 - idx;   // DOS lists the drag race first
                 switch (idx) {
                     case 0:
                         if (!RefuseForGas(RaceType::Road)) ShowRoadBetDialog(RaceType::Road);
@@ -312,18 +316,20 @@ void Challenge::ShowRaceTypeDialog() {
 
 void Challenge::ShowDragBetDialog() {
     step = Step::DragBet;
-    // Street Rod 2's dialog 13 offers $10 where Street Rod offers $25.
+    betRace = RaceType::Drag;
+    // Street Rod 2 offers $10 where Street Rod offers $25; so does DOS Street Rod.
     const bool sr2 = state.GetAssets().GetGame() == SrGame::SR2;
+    const bool ten = sr2 || state.GetAssets().IsDos();
     dialog.reset(MakeDialog(
-        {"Just for kicks", sr2 ? "$10" : "$25", "$50", "Forget it"},
+        {"Just for kicks", ten ? "$10" : "$25", "$50", "Forget it"},
         font,
-        [this, sr2](int idx) {
+        [this, sr2, ten](int idx) {
             if (idx == 3) { Reject(); return; }
 
             static const BetType betTypes[] = {
                 BetType::NoMoney, BetType::SmallMoney, BetType::LargeMoney
             };
-            const int bets[] = {0, sr2 ? 10 : 25, 50};
+            const int bets[] = {0, ten ? 10 : 25, 50};
             if (sr2 && bets[idx] > state.GetBankroll()) { NotEnoughDough(); return; }
 
             BetType bet = betTypes[idx];
@@ -342,6 +348,7 @@ void Challenge::ShowDragBetDialog() {
 
 void Challenge::ShowRoadBetDialog(RaceType type) {
     step = Step::RoadBet;
+    betRace = type;
     // Street Rod 2's dialog 14 offers $150 where Street Rod offers $100.
     const bool sr2 = state.GetAssets().GetGame() == SrGame::SR2;
     dialog.reset(MakeDialog(

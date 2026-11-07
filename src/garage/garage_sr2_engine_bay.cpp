@@ -8,6 +8,7 @@
 #include "ui/main_font.h"
 #include "ui/bubble.h"
 #include "car/engine_part.h"
+#include "race/race_sim.h"
 #include <algorithm>
 #include <random>
 
@@ -81,13 +82,16 @@ std::string WearNote(int wear) {
 
 }  // namespace
 
+// DOS: bolt 0 the engine's, 1-2 the manifold's, 3.. one per carburettor.
 int Garage::Sr2BayScrewFirst(int slot) const {
+    if (SrLibDosSr2()) return slot == kEngine ? 0 : slot == kManifold ? 1 : 3 + (slot - kCarb0);
     if (slot == kManifold) return 0;
     if (slot >= kCarb0) return 6 + 2 * (slot - kCarb0);
     return 0;
 }
 
 int Garage::Sr2BayScrewCount(int slot) const {
+    if (SrLibDosSr2()) return slot == kManifold ? 2 : 1;
     if (slot == kEngine) return 0;
     if (slot == kManifold) {
         Car* car = state.GetCurrentCar();
@@ -144,7 +148,8 @@ void Garage::Sr2BayDeriveFromCar() {
                                                                  : car->HasCarburetor(slot - kCarb0);
         sr2Phase[slot] = fitted ? PartInstallPhase::MOUNTED : PartInstallPhase::EMPTY;
         const int first = Sr2BayScrewFirst(slot);
-        const int count = slot == kEngine ? 0 : slot == kManifold ? kSr2BayScrews / 2 : 2;
+        const int count = SrLibDosSr2() ? Sr2BayScrewCount(slot)
+                        : slot == kEngine ? 0 : slot == kManifold ? kSr2BayScrews / 2 : 2;
         for (int i = first; i < first + count && i < kSr2BayScrews; ++i) sr2Screw[i] = fitted ? 0 : 2;
         if (slot == kEngine) sr2Wire = fitted;
     }
@@ -163,6 +168,10 @@ void Garage::OpenSr2EngineBay() {
 void Garage::Sr2BayRebuild() {
     Car* car = state.GetCurrentCar();
     if (!car) return;
+    if (SrLibDosSr2()) {
+        Sr2DosBayRebuild();
+        return;
+    }
 
     const bool engineIn = sr2Phase[kEngine] != PartInstallPhase::EMPTY;
     const bool manifoldIn = sr2Phase[kManifold] != PartInstallPhase::EMPTY;
@@ -334,6 +343,209 @@ void Garage::Sr2BayRebuild() {
     }
 }
 
+// The backdrop, the bay with its parts bottom-up, the bolts, the connector, the tool bar.
+void Garage::Sr2DosBayRebuild() {
+    Car* car = state.GetCurrentCar();
+    if (!car) return;
+    const bool pendingEngine = sr2Phase[kEngine] == PartInstallPhase::SCREWING_IN;
+    const bool pendingManifold = sr2Phase[kManifold] == PartInstallPhase::SCREWING_IN;
+    const CarEngine_t engineType = pendingEngine ? sr2PendingEngine.engineType : car->GetEngineType();
+    const ManifoldType manifoldType = pendingManifold ? sr2PendingManifold.partType.manifoldType : car->GetManifoldType();
+    const int slots = CarburetorsPerManifold(manifoldType);
+    int carbClass = CarbClassOf(car->GetCarburator());
+    for (int k = 0; k < 3; ++k) {
+        if (sr2Phase[kCarb0 + k] == PartInstallPhase::SCREWING_IN) { carbClass = CarbClassOf(sr2PendingCarb[k]); break; }
+    }
+    const Sr2DosBayLayout lay = ComputeSr2DosBayLayout(static_cast<int>(engineType) % 3, ManifoldClass(manifoldType),
+                                                       carbClass, slots);
+    const std::vector<uint16_t> paint = GetStandardCarColor(car->GetColor());
+    auto pic = [&](int id) { return state.GetAssets().GetDosLib2Sprite(id - 1000, paint); };
+
+    DialogConfig cfg;
+    cfg.bounds = {0x18, 0, 0x110, 190};
+    cfg.backgroundColor = {0, 0, 0, 255};
+    cfg.borderColor = {0, 0, 0, 0};
+    cfg.font = state.GetAssets().GetMainFont();
+    cfg.onZoneHover = [this](Zone& zone) { hud->SetText(zone.GetText().c_str()); };
+    cfg.onZoneClick = [this](Zone& zone) { Sr2BayZoneClicked(zone.GetId()); };
+
+    auto place = [&](const std::string& id, int picId, SDL_Point at, int z, bool clip) {
+        Bitmap* bmp = pic(picId);
+        if (!bmp) return;
+        const SDL_Rect nat = bmp->GetNaturalSize();
+        DialogBitmap db = {bmp, {at.x, at.y, nat.w, nat.h}, z};
+        if (clip) ClipDialogBitmapToRect(db, kSr2DosBayClip, {at.x, at.y, nat.w, nat.h});
+        cfg.bitmaps[id] = db;
+    };
+    place("backdrop", 1054, {0x18, 0}, 0, false);
+    place("toolbar", 1147, {0xE0, 0}, 0, false);
+
+    std::vector<Zone> zones;
+    // The timing light clears the bay.
+    const bool engineIn = sr2Phase[kEngine] != PartInstallPhase::EMPTY && !sr2Tuning;
+    if (engineIn) place("engine", lay.engine.pic, lay.engine.at, 2, true);
+    if (sr2Phase[kManifold] != PartInstallPhase::EMPTY && !sr2Tuning) place("manifold", lay.manifold.pic, lay.manifold.at, 3, true);
+    for (int k = 0; k < slots && k < 3 && !sr2Tuning; ++k) {
+        if (sr2Phase[kCarb0 + k] != PartInstallPhase::EMPTY && lay.carbs[k].pic) {
+            place("carb_" + std::to_string(k), lay.carbs[k].pic, lay.carbs[k].at, 4 + k, true);
+        }
+    }
+
+    // The bolt cut to 12, 8 or 4 rows as it sinks.
+    for (int slot = 0; slot < kSr2BaySlots && !sr2Tuning; ++slot) {
+        if (sr2Phase[slot] == PartInstallPhase::EMPTY) continue;
+        for (int i = Sr2BayScrewFirst(slot); i < Sr2BayScrewFirst(slot) + Sr2BayScrewCount(slot); ++i) {
+            const SDL_Point b = lay.bolts[i];
+            if (b.x == 0 && b.y == 0) continue;
+            const std::string id = "screw_" + std::to_string(i);
+            const bool waiting = sr2Screw[i] == 2 && sr2Phase[slot] == PartInstallPhase::SCREWING_IN;
+            if (sr2Screw[i] < 2 || waiting) {
+                const int h = waiting ? 12 : sr2Screw[i] == 1 ? 8 : 4;
+                place(id, 1186, {b.x + 0x18, b.y - h}, 10, false);
+                DialogBitmap& db = cfg.bitmaps[id];
+                db.rect = {b.x + 0x18, b.y - h, 8, h};
+                db.sourceRect = {0, 0, 8, h};
+            }
+            zones.emplace_back(id, "A bolt", SDL_Rect{b.x + 0x13, b.y - 0x0D, 11, 16});
+        }
+    }
+
+    if (engineIn) {
+        const SDL_Point c = lay.connector;
+        if (sr2Wire) place("plug", 1075, {c.x - 0xC, c.y - 0x14}, 11, false);
+        else place("plug", 1074, {c.x - 9, c.y - 0x16}, 11, false);
+        const int a = sr2Wire ? 0x24 : 0x21, d = sr2Wire ? 0x14 : 0x16;
+        zones.emplace_back("wire", "Wires", SDL_Rect{c.x - a + 0x0E, c.y - d - 7, 0x15, 0x10});
+    }
+
+    // An empty slot's seat opens the spare list.
+    auto partZone = [&](int slot, const char* name, const Sr2DosBayPart& p) {
+        if (sr2Phase[slot] != PartInstallPhase::EMPTY || !p.pic || sr2Tuning) return;
+        Bitmap* bmp = pic(p.pic);
+        if (!bmp) return;
+        const SDL_Rect nat = bmp->GetNaturalSize();
+        zones.emplace_back("part_" + std::to_string(slot), name, SDL_Rect{p.at.x, p.at.y, nat.w, nat.h});
+    };
+    for (int k = slots - 1; k >= 0; --k) partZone(kCarb0 + k, "Carburetor", lay.carbs[k]);
+    partZone(kManifold, "Manifold", lay.manifold);
+    partZone(kEngine, "Engine", lay.engine);
+
+    cfg.zones = zones;
+
+    auto invisible = [](SDL_Rect r, const char* text, int index) {
+        ButtonConfig b;
+        b.bounds = r;
+        b.text = text;
+        b.index = index;
+        b.invisible = true;
+        return b;
+    };
+    // Retard, Advance and Done while the timing light is up.
+    if (sr2Tuning) {
+        cfg.buttons = {invisible({157, 93, 22, 18}, "Retard", 3), invisible({157, 112, 22, 16}, "Advance", 4),
+                       invisible({241, 89, 42, 11}, "Done", 2)};
+    } else {
+        cfg.buttons = {invisible({241, 30, 42, 11}, "Tune", 0), invisible({241, 149, 42, 11}, "Parts", 1),
+                       invisible({241, 89, 42, 11}, "Done", 2)};
+    }
+    cfg.buttons[2].cancelChoice = true;
+    cfg.onButtonPressed = [this](int index) {
+        Car* car = state.GetCurrentCar();
+        switch (index) {
+            case 0:
+                if (!Sr2BayReadyToTune()) { BayHint(GameText::Msg(GameText::CANT_TUNE)); break; }
+                sr2Tuning = true;
+                sr2TuneStart = SDL_GetTicks();
+                // The music stops for the tone.
+                if (audioManager) {
+                    sr2TuneMusicWasPaused = audioManager->IsMusicPaused();
+                    audioManager->PauseMusic();
+                }
+                sr2BayDirty = true;
+                break;
+            case 1: Sr2BayPartsClicked(); break;
+            case 2:
+                if (sr2Tuning) {
+                    // Tuning takes two hours.
+                    sr2Tuning = false;
+                    EndSr2TuneSound();
+                    state.AdvanceGameHours(2);
+                    sr2BayDirty = true;
+                    break;
+                }
+                sr2BayDialog->Hide();
+                SetActiveDialog(nullptr);
+                break;
+            case 3:
+                if (car) car->SetSr2Tune(srrace::Sr2TuneFromDosIgnition(srrace::Sr2DosIgnitionFromTune(car->GetSr2Tune()) - 1));
+                break;
+            case 4:
+                if (car) car->SetSr2Tune(srrace::Sr2TuneFromDosIgnition(srrace::Sr2DosIgnitionFromTune(car->GetSr2Tune()) + 1));
+                break;
+            default: break;
+        }
+    };
+
+    const bool wasActive = activeDialog == sr2BayDialog.get() && sr2BayDialog;
+    sr2BayDialog = std::make_unique<Dialog>(cfg);
+    if (wasActive) {
+        activeDialog = sr2BayDialog.get();
+        sr2BayDialog->Show();
+    }
+}
+
+void Garage::EndSr2TuneSound() {
+    sr2TuneSoundStep = -1;
+    if (!audioManager) return;
+    audioManager->StopSr2TuneTone();
+    if (!sr2TuneMusicWasPaused) audioManager->ResumeMusic();
+}
+
+// The timing light: the engine front, the fan and belt stepping on, the strobe at the ignition's row.
+void Garage::DrawSr2DosTimingLight() {
+    Car* car = state.GetCurrentCar();
+    if (!car) return;
+    const Palette pal = DosPaletteFromRegisters(DOS_SR2_SCREEN_REGS);
+    auto colour = [&](int pen) { SDL_SetRenderDrawColor(renderer, pal[pen].r, pal[pen].g, pal[pen].b, 255); };
+    const std::vector<uint16_t> paint = GetStandardCarColor(car->GetColor());
+    auto draw = [&](int id, SDL_Rect src, int x, int y) {
+        if (Bitmap* b = state.GetAssets().GetDosLib2Sprite(id - 1000, paint)) b->DrawWithRects(src, {x, y, src.w, src.h});
+    };
+    colour(0);
+    SDL_Rect bay = {0x1C, 4, 0xC0, 0xB5};
+    SDL_RenderFillRect(renderer, &bay);
+    colour(5);
+    for (SDL_Rect label : {SDL_Rect{0xF2, 0x1F, 0x27, 9}, SDL_Rect{0xF2, 0x96, 0x27, 9}}) SDL_RenderFillRect(renderer, &label);
+    draw(1056, {0, 0, 152, 123}, 0x40, 0x21);
+    colour(0xE);
+    SDL_RenderDrawLine(renderer, 0x96, 0x71, 0x98, 0x71);
+
+    const int step = static_cast<int>((SDL_GetTicks() - sr2TuneStart) / (4 * 1000 / 73));
+    if (audioManager && step != sr2TuneSoundStep) {
+        sr2TuneSoundStep = step;
+        audioManager->SetSr2TuneTone(srrace::Sr2DosIgnitionFromTune(car->GetSr2Tune()), step & 1);
+    }
+    const int fan = step % 3;              // blank, then the sheet's halves
+    if (fan > 0) draw(1060, {(fan - 1) * 0x20, 0, 0x20, 0x2D}, 0x48, 0x63);
+    const int belt = 2 - step % 3;         // 0x20, 0x10, 0 into the blank-led strip
+    if (belt > 0) draw(1076, {(belt - 1) * 0x10, 0, 0x10, 0x21}, 0x60, 0x3C);
+
+    static constexpr int8_t kFlash[9][5][2] = {
+        {{-1, 0}, {7, 7}, {5, 8}, {7, 8}, {9, 9}},       {{-1, 0}, {8, 9}, {6, 9}, {8, 10}, {10, 10}},
+        {{10, 10}, {9, 10}, {7, 10}, {9, 11}, {11, 11}}, {{11, 11}, {10, 11}, {8, 11}, {10, 11}, {11, 11}},
+        {{11, 11}, {10, 11}, {8, 11}, {10, 11}, {11, 11}}, {{11, 11}, {10, 11}, {8, 11}, {10, 11}, {11, 11}},
+        {{11, 11}, {9, 11}, {7, 10}, {9, 10}, {10, 10}}, {{10, 10}, {8, 10}, {6, 9}, {8, 9}, {-1, 0}},
+        {{9, 9}, {7, 8}, {5, 8}, {7, 7}, {-1, 0}}};
+    const int ign = srrace::Sr2DosIgnitionFromTune(car->GetSr2Tune());
+    colour(0xB);
+    for (int k = 0; k < 5; k++) {
+        const int a = kFlash[ign + 5][k][0], b = kFlash[ign + 5][k][1];
+        if (a < 0) continue;
+        const int y = (ign + 0x25) * 3 + k;
+        SDL_RenderDrawLine(renderer, 0x90 + a, y, 0x90 + b, y);
+    }
+}
+
 void Garage::Sr2BayZoneClicked(const std::string& id) {
     if (id.rfind("screw_", 0) == 0) { Sr2BayScrewClicked(std::stoi(id.substr(6))); return; }
     if (id == "tune_a" || id == "tune_b") {
@@ -357,8 +569,13 @@ void Garage::Sr2BayRatchet() {
     audioManager->PlaySound(AudioSampleType::HISS, 0x2f / 64.0f, 3579545 / period);
 }
 
+int Garage::Sr2BayScrewSlot(int screw) const {
+    if (SrLibDosSr2()) return screw == 0 ? kEngine : screw < 3 ? kManifold : kCarb0 + (screw - 3);
+    return screw < 6 ? kManifold : kCarb0 + (screw - 6) / 2;
+}
+
 void Garage::Sr2BayScrewClicked(int screw) {
-    const int slot = screw < 6 ? kManifold : kCarb0 + (screw - 6) / 2;
+    const int slot = Sr2BayScrewSlot(screw);
     PartInstallPhase& phase = sr2Phase[slot];
     if (phase == PartInstallPhase::MOUNTED) {
         if (!Sr2BayIsTop(slot)) { BayHint("Take the top part off first`!"); return; }
@@ -420,6 +637,8 @@ void Garage::Sr2BayEmptySlot(int slot) {
         car->RemoveManifold();
     }
     sr2Phase[slot] = PartInstallPhase::EMPTY;
+    // DOS: taking a part out re-rolls the ignition, rnd(9) - 5.
+    if (srrace::Sr2Dos()) car->SetSr2Tune(srrace::Sr2TuneFromDosIgnition(static_cast<int>(RandomEngine()() % 9) - 5));
     const int first = Sr2BayScrewFirst(slot);
     for (int i = first; i < first + Sr2BayScrewCount(slot) && i < kSr2BayScrews; ++i) sr2Screw[i] = 2;
 }
@@ -440,6 +659,8 @@ void Garage::Sr2BayCommit(int slot) {
         car->SetCarburetor(idx, sr2PendingCarb[idx]);
     }
     sr2Phase[slot] = PartInstallPhase::MOUNTED;
+    // ...and so does fitting one.
+    if (srrace::Sr2Dos()) car->SetSr2Tune(srrace::Sr2TuneFromDosIgnition(static_cast<int>(RandomEngine()() % 9) - 5));
 }
 
 void Garage::Sr2BayPartsClicked() {

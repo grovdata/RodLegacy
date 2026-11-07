@@ -29,6 +29,7 @@ private:
     SDL_Rect rect = {0, 0, 0, 0};
     SrLibAmigaSpriteAsset pointerType = SrLibAmigaSpriteAssetMousePointerHand;
     std::map<SrLibAmigaSpriteAsset, SDL_Texture*> pointerTextures;
+    std::map<SrLibAmigaSpriteAsset, SDL_Point> pointerSizes;
     
     bool visible = true;
 
@@ -90,9 +91,12 @@ public:
         for (const auto& [type, bitmap] : mousePointers) {
             if (!bitmap) continue;
 
-            SrLibAmigaSpriteInfo info = SPRITE_INFO_LOOKUP[type];
-            rect.w = info.width;
-            rect.h = info.height;
+            // Each at its own size.
+            pointerSizes[type] = {bitmap->GetSurface()->w, bitmap->GetSurface()->h};
+            if (type == this->pointerType) {
+                rect.w = pointerSizes[type].x;
+                rect.h = pointerSizes[type].y;
+            }
 
             pointerTextures[type] = SDL_CreateTextureFromSurface(renderer, bitmap->GetSurface());
             if (!pointerTextures[type]) {
@@ -127,9 +131,8 @@ public:
 
     void SetPointerType(SrLibAmigaSpriteAsset type) {
         if (pointerTextures.find(type) != pointerTextures.end()) {
-            SrLibAmigaSpriteInfo info = SPRITE_INFO_LOOKUP[type];
-            rect.w = info.width;
-            rect.h = info.height;
+            rect.w = pointerSizes[type].x;
+            rect.h = pointerSizes[type].y;
             pointerType = type;
             cursorTexture = pointerTextures[type];
         }

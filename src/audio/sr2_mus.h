@@ -47,6 +47,12 @@ void EffectVoice(std::vector<RegWrite>& out, const Patch& patch, int ch,
 
 // Re-pitch a sounding voice without re-keying it - what the siren's bend does.
 void EffectPitch(std::vector<RegWrite>& out, int ch, int note, uint32_t at);
+// adlib_pitch_bend: `note` bent by bend 0..0x3FFF (0x2000 none) over +-`range` semitones, key on.
+void EffectBend(std::vector<RegWrite>& out, int ch, int note, int bend, int range, uint32_t at);
+// adlib_set_volume: the carrier's level for a 0..127 volume.
+void EffectLevel(std::vector<RegWrite>& out, const Patch& patch, int ch, int volume, uint32_t at);
+// The OPL {fnum, octave} of a fractional note.
+void BentFnum(double note, uint16_t& fnum, int& octave);
 
 // Register writes in sample order, the first at sample 0.
 std::vector<RegWrite> Build(const std::vector<Event>& events, const std::vector<Patch>& patches,

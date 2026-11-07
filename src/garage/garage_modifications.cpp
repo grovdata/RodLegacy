@@ -119,7 +119,8 @@ void Garage::ShowRoofDialog() {
 }
 
 void Garage::CycleNextColor() {
-    int nextColor = (previewColor + 1) % CarColorCount;
+    const int count = g_dosPaints ? kDosPaintCount : CarColorCount;
+    int nextColor = (previewColor + 1) % count;
     previewColor = static_cast<StandardCarColor>(nextColor);
     UpdatePaintCanPreview();
     if (bubbles.size() > 3) {
@@ -128,7 +129,8 @@ void Garage::CycleNextColor() {
 }
 
 void Garage::CyclePreviousColor() {
-    int prevColor = (previewColor - 1 + CarColorCount) % CarColorCount;
+    const int count = g_dosPaints ? kDosPaintCount : CarColorCount;
+    int prevColor = (previewColor - 1 + count) % count;
     previewColor = static_cast<StandardCarColor>(prevColor);
     UpdatePaintCanPreview();
     if (bubbles.size() > 3) {
@@ -201,11 +203,40 @@ void DrawPaintCan(Bitmap& can, StandardCarColor color, bool sr2) {
     SDL_UnlockSurface(rgbaSurface);
 
     can.ReplaceSurface(rgbaSurface);
-    if (sr2) can.SetPosition(208, 174);
+    can.SetDimensions(w, h);
+    can.SetSourceRect({0, 0, w, h});
+    can.SetPosition(sr2 ? 208 : 233, sr2 ? 174 : 166);
 }
 
 void Garage::UpdatePaintCanPreview() {
-    if (paintCanPreview) DrawPaintCan(*paintCanPreview, previewColor, state.GetAssets().GetGame() == SrGame::SR2);
+    if (!paintCanPreview) return;
+    // DOS: the garage art's colour-12 pixels are the paint can, palette register 12 = PAINT[colour][0], the car's
+    // dark entry.
+    if (SrLibDos()) {
+        int w = 0, h = 0;
+        const std::vector<uint8_t> art = state.GetAssets().DosPictureIndices(SrLibDosSr2() ? 1018 : 1032, &w, &h);
+        if (art.empty()) return;
+        SDL_Surface* overlay = SDL_CreateRGBSurfaceWithFormat(0, GAME_WIDTH, 190, 32, SDL_PIXELFORMAT_RGBA8888);
+        if (!overlay) return;
+        const SrLibColor c = BitmapParser::GetRGBFromRGB4(GetStandardCarColor(previewColor)[DOS_CAR_RAMP_DARK]);
+        SDL_LockSurface(overlay);
+        for (int y = 0; y < std::min(h, 190); y++) {
+            for (int x = 0; x < std::min(w, GAME_WIDTH); x++) {
+                static_cast<uint32_t*>(overlay->pixels)[y * (overlay->pitch / 4) + x] =
+                    art[y * w + x] == 12 ? SDL_MapRGBA(overlay->format, c.r, c.g, c.b, 255)
+                                         : SDL_MapRGBA(overlay->format, 0, 0, 0, 0);
+            }
+        }
+        SDL_UnlockSurface(overlay);
+        paintCanPreview->ReplaceSurface(overlay);
+        paintCanPreview->SetPosition(0, 0);
+        paintCanPreview->SetDimensions(GAME_WIDTH, 190);
+        paintCanPreview->SetSourceRect({0, 0, GAME_WIDTH, 190});
+        paintCanPreview->SetVisible(true);
+        dosCanColor = previewColor;
+        return;
+    }
+    DrawPaintCan(*paintCanPreview, previewColor, state.GetAssets().GetGame() == SrGame::SR2);
 }
 
 void Garage::ShowPaintDialog() {
@@ -295,32 +326,35 @@ void Garage::ShowPaintDialog() {
 }
 
 void Garage::ShowCarInfoDialog() {
-    SDL_Rect dialogRect = {37, 27, 246, 116};
+    // DOS Street Rod 2: a fixed panel of 10-row lines.
+    const bool dosSr2 = SrLibDosSr2();
+    SDL_Rect dialogRect = dosSr2 ? SDL_Rect{0x20, 0x19, 0x100, 0x8C} : SDL_Rect{37, 27, 246, 116};
+    const int rowH = dosSr2 ? 10 : SFont_TextHeight(state.GetAssets().GetMainFont());
 
     std::vector<DialogTextConfig> texts;
-    texts.push_back(DialogTextConfig{SDL_Rect{dialogRect.x + 3, dialogRect.y + 3, dialogRect.w - 6, 10}, "Car parts", {0xFF, 0xFF, 0xFF, 0xFF}, true});
+    texts.push_back(DialogTextConfig{SDL_Rect{dialogRect.x + 3, dialogRect.y + (dosSr2 ? 0 : 3), dialogRect.w - 6, 10}, "Car parts", {0xFF, 0xFF, 0xFF, 0xFF}, true});
 
     std::vector<SDL_Rect> lines = {
         {dialogRect.x + 3, dialogRect.y + 14, dialogRect.w - 6, 1}
     };
 
     int y = dialogRect.y + 20;
-    int xLeft = dialogRect.x + 8;
-    int xRightAlign = dialogRect.x + dialogRect.w - 12; // right margin for right-aligned notes
+    int xLeft = dosSr2 ? 0x20 : dialogRect.x + 8;
+    int xRightAlign = dosSr2 ? 0x110 : dialogRect.x + dialogRect.w - 12; // right margin for right-aligned notes
 
     auto addLeft = [&](const char* s) {
         texts.push_back(DialogTextConfig{SDL_Rect{xLeft, y, dialogRect.w - 16, 10}, s, {0xFF, 0xFF, 0xFF, 0xFF}, false});
-        y += SFont_TextHeight(state.GetAssets().GetMainFont());
+        y += rowH;
     };
     auto addIndented = [&](const char* s) {
-        texts.push_back(DialogTextConfig{SDL_Rect{xLeft + (state.GetAssets().GetGame() == SrGame::SR2 ? 8 : 10), y, dialogRect.w - 26, 10}, s, {0xFF, 0xFF, 0xFF, 0xFF}, false});
-        y += SFont_TextHeight(state.GetAssets().GetMainFont());
+        texts.push_back(DialogTextConfig{SDL_Rect{xLeft + (dosSr2 ? 5 : state.GetAssets().GetGame() == SrGame::SR2 ? 8 : 10), y, dialogRect.w - 26, 10}, s, {0xFF, 0xFF, 0xFF, 0xFF}, false});
+        y += rowH;
     };
     auto addRightNote = [&](const char* left, const char* note) {
         texts.push_back(DialogTextConfig{SDL_Rect{xLeft, y, dialogRect.w - 16, 10}, left, {0xFF, 0xFF, 0xFF, 0xFF}, false});
         int noteWidth = SFont_TextWidth(state.GetAssets().GetMainFont(), note);
         texts.push_back(DialogTextConfig{SDL_Rect{xRightAlign - noteWidth, y, noteWidth, 10}, note, {0xFF, 0xFF, 0xFF, 0xFF}, false});
-        y += SFont_TextHeight(state.GetAssets().GetMainFont());
+        y += rowH;
     };
 
     const CarPtr& car = state.GetCurrentCarPtr();
@@ -415,8 +449,8 @@ void Garage::ShowCarInfoDialog() {
         if (state.GetAssets().GetGame() == SrGame::SR2) {
             // SR2 (lgarage.c 0x25364c) prints the catalogue's name of every fitted part in slot order, each with
             // its condition at the right. Rows start at y 41, a blank line, then fuel and max speed on consecutive lines.
-            y = dialogRect.y + 14;
-            lines[0].y -= 2;
+            y = dosSr2 ? 0x24 : dialogRect.y + 14;
+            lines[0] = dosSr2 ? SDL_Rect{0x20, 0x22, 0x100, 1} : SDL_Rect{lines[0].x, lines[0].y - 2, lines[0].w, 1};
             // Only the engine, transmission and tires carry a condition note.
             auto row = [&](PartCategory cat, CarVendor_t v, int type, int wear = -1) {
                 const std::string name = CatalogPartName(cat, v, type);
@@ -468,7 +502,14 @@ void Garage::ShowCarInfoDialog() {
         }
         // Dual-quad and triple manifolds carry a set, named as in the classifieds ("2-4brl carbs").
         const int carbCount = car->FittedCarburetorCount();
-        if (carbCount > 0) {
+        if (SrLibDosSr1()) {
+            // car_info_list (0000:78f1) has a row per fitted carb.
+            for (int i = 0; i < kMaxCarburetors; ++i) {
+                if (car->HasCarburetor(i)) {
+                    addIndented((std::string("  ") + carbName(car->GetCarburetor(i).partType.carburetorType)).c_str());
+                }
+            }
+        } else if (carbCount > 0) {
             const Part carb = car->GetCarburator();
             std::string carbText = std::string("  ");
             if (carbCount > 1) carbText += std::to_string(carbCount) + "-";
@@ -484,18 +525,20 @@ void Garage::ShowCarInfoDialog() {
         addRightNote(tireName(car->GetWheelType()), wearNote(car->GetTires().wear).c_str());
         }
 
-        y += SFont_TextHeight(state.GetAssets().GetMainFont());
+        y += rowH;
         char fuelBuf[64];
         snprintf(fuelBuf, sizeof(fuelBuf), "Fuel     %d gallons.", car->GetFuelTenths() / 10);
         addLeft(fuelBuf);
-        if (state.GetAssets().GetGame() != SrGame::SR2) y += SFont_TextHeight(state.GetAssets().GetMainFont());
+        if (state.GetAssets().GetGame() != SrGame::SR2) y += rowH;
         // Same number the original prints here.
         char speedBuf[64];
         snprintf(speedBuf, sizeof(speedBuf), "Max speed %d mph.", car->GetTopSpeed());
         addLeft(speedBuf);
-        if (state.GetAssets().GetGame() == SrGame::SR2) dialogRect.h = std::max(dialogRect.h, y - dialogRect.y + 6);
+        if ((state.GetAssets().GetGame() == SrGame::SR2 && !dosSr2) || SrLibDosSr1()) dialogRect.h = std::max(dialogRect.h, y - dialogRect.y + 6);
     }
 
+    // DOS SR2's frame (2a21:3ff6) is a 3-pixel band outside the panel with the border on its middle row.
+    if (dosSr2) dialogRect = {dialogRect.x - 3, dialogRect.y - 3, dialogRect.w + 6, dialogRect.h + 6};
     DialogConfig infoCfg;
     infoCfg.bounds = dialogRect;
     infoCfg.backgroundColor = {0, 208, 0, 255};
@@ -554,6 +597,15 @@ void Garage::ShowCalendarDialog() {
         int dateH = dateRect->GetSurface()->h;
         // Shift the calendar-relative grid by where the calendar sits.
         SDL_Point datePos = GetCalendarDateHighlightPosition(month, day);
+        // DOS puts column 0 two right of the Amiga's.
+        if (SrLibDosSr1()) datePos.x += 2;
+        if (SrLibDosSr2()) {
+            // SR2's 1969 sheets: each month's top and first row.
+            static constexpr int kTop[4] = {0x0E, 0x6B, 0x0F, 0x69}, kFirstRow[4] = {0, 5, 9, 14};
+            const int d = GameClock::DayNumber(state.GetElapsedTicks()) + 0x16;
+            const int m = std::clamp(month - 6, 0, 3);
+            datePos = {(d % 7) * 0x12 + 0x21, (d / 7 - kFirstRow[m]) * 7 + kTop[m]};
+        }
         SDL_Rect dateHighlightRect = {dialogX + datePos.x, dialogY + datePos.y, dateW, dateH};
         bitmaps["date_highlight"] = {dateRect, dateHighlightRect, 1};
     }
@@ -677,7 +729,14 @@ void Garage::ShowStickerDialog() {
 
             SDL_Rect dest = {GRID_LEFT + c * cellW, GRID_TOP + displayRow * cellH, cellW, cellH};
 
-            if (itemIndex < 8) {
+            if (itemIndex < 8 && SrLibDosSr1()) {
+                // The DOS sheet is one opaque panel; each sticker has its own masked picture, as on the car.
+                if (Bitmap* pic = state.GetAssets().GetDosLib2Sprite(SrLibDosSr1StickerPics[itemIndex])) {
+                    const SDL_Rect native = pic->GetNaturalSize();
+                    bitmaps["decal_" + std::to_string(itemIndex)] = {pic, fitInCell(dest, native.w, native.h), 0};
+                }
+                zones.push_back(Zone("decal_" + std::to_string(itemIndex), SrLibCarDecalNames[itemIndex], dest));
+            } else if (itemIndex < 8) {
                 int stockRow = itemIndex / 4;
                 int stockCol = itemIndex % 4;
                 SDL_Rect src = {stockCol * SRC_CELL_W, stockRow * SRC_CELL_H, SRC_CELL_W, SRC_CELL_H};
@@ -1279,7 +1338,8 @@ void Garage::ShowManifoldDialog() {
                 const CarPtr& car = state.GetCurrentCarPtr();
                 engineBaySlotRejected[(int)EngineBaySlot::MANIFOLD] = car &&
                     (!PartsCompatibilityManager::IsVendorCompatible(newManifold.vendor, car->GetModelRef().vendor) ||
-                     !PartsCompatibilityManager::IsManifoldCompatible(newManifold.partType.manifoldType, car->GetEngineType()));
+                     !PartsCompatibilityManager::IsManifoldCompatible(newManifold.partType.manifoldType,
+                                                                    EngineBayParts().engine));
                 manifoldSwapDialog->Hide();
                 StartManifoldSlideIn(newManifold);
                 SetActiveDialog(engineBay->GetDialog());
@@ -1374,9 +1434,7 @@ void Garage::ShowCarburetorDialog(int carbIndex) {
                 engineBaySlotRejected[(int)EngineBaySlot::CARB0 + carbIndex] = car &&
                     (!PartsCompatibilityManager::IsVendorCompatible(newCarb.vendor, car->GetModelRef().vendor) ||
                      !PartsCompatibilityManager::IsCarburetorCompatible(newCarb.partType.carburetorType,
-                         (engineBaySlotPhase[(int)EngineBaySlot::MANIFOLD] == PartInstallPhase::SCREWING_IN ||
-                          engineBaySlotPhase[(int)EngineBaySlot::MANIFOLD] == PartInstallPhase::SLIDING_IN)
-                             ? pendingManifold.partType.manifoldType : car->GetManifoldType()));
+                         EngineBayParts().manifold));
                 carbSwapDialog->Hide();
                 StartCarbSlideIn(carbIndex, newCarb);
                 SetActiveDialog(engineBay->GetDialog());

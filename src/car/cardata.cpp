@@ -27,7 +27,9 @@ CarModel CarData::GetModelFromIndex(int index) {
 }
 
 int CarData::ReadCarSetAmiga(int carSet, const std::vector<uint8_t>& srData,
-                             const std::pair<int, std::vector<BitmapEntry_t>>& bitmaps) {
+                             const std::pair<int, std::vector<BitmapEntry_t>>& bitmaps,
+                             const std::vector<uint8_t>* dosHotData,
+                             const std::pair<int, std::vector<DOSBitmapEntry_t>>* dosBitmaps) {
     const CarSetDef& def = GetCarSetDefs()[carSet];
     const bool isSr2 = def.game == SrGame::SR2;
 
@@ -46,6 +48,16 @@ int CarData::ReadCarSetAmiga(int carSet, const std::vector<uint8_t>& srData,
     if (!metadata) {
         LOG_WARN("Car set '%s': classifieds unreadable, no cars added", def.id.c_str());
         return 0;
+    }
+
+    std::vector<CarSpriteRefs> dosSprites;
+    int dosMetadataCount = 0;
+    CarMetadata_t* dosMetadata = nullptr;
+    if (dosHotData && dosBitmaps) {
+        dosSprites = isSr2 ? dp.ParseCarSpritesDOSSr2(*dosHotData) : dp.ParseCarSpritesDOS(*dosHotData);
+        dosMetadata = isSr2 ? dp.ReadCarLayoutDOSSr2(*dosHotData, &dosMetadataCount)
+                            : dp.SrLibDataReadDataFromBufferDOS(dosHotData->data(), dosHotData->size(),
+                                                                &dosMetadataCount);
     }
 
     int added = 0;
@@ -84,6 +96,27 @@ int CarData::ReadCarSetAmiga(int carSet, const std::vector<uint8_t>& srData,
         metadata[i].offsets.offsetYTires = model.offsets.offsetYTires;
         model.width = bitmap.width;
         model.height = bitmap.height;
+
+        const bool dos = dosMetadata && i < dosMetadataCount && i < (int)dosSprites.size() &&
+                         dosSprites[i].body >= 0 && dosSprites[i].body < dosBitmaps->first;
+        if (dos) {
+            const CarSpriteRefs& d = dosSprites[i];
+            const DOSBitmapEntry_t& dosBitmap = dosBitmaps->second[d.body];
+            model.dosArt = true;
+            model.sprites.body = d.body;
+            model.sprites.choppedRoof = d.choppedRoof;
+            model.sprites.airScoop = d.airScoop;
+            model.sprites.rearBumperStripped = d.rearBumperStripped;
+            model.sprites.frontBumperStripped = d.frontBumperStripped;
+            model.offsets = dosMetadata[i].offsets;
+            // DOS Street Rod 2's tyres are 26 tall.
+            model.offsets.offsetYTires = isSr2 ? std::max(0, dosBitmap.height - 26)
+                                               : CarSetWheelY(CarSetArt::DosLib, dosBitmap.height);
+            model.width = dosBitmap.width;
+            model.height = dosBitmap.height;
+            metadata[i].offsets = model.offsets;
+            metadata[i].clickBoxes = dosMetadata[i].clickBoxes;
+        }
         // FIXME Speed is unknown
         model.baseSpeed = 100;
         switch (i < (int)specs.size() ? specs[i].Brand() : -1) {
@@ -100,6 +133,7 @@ int CarData::ReadCarSetAmiga(int carSet, const std::vector<uint8_t>& srData,
 
     // Only the array.
     free(metadata);
+    free(dosMetadata);
 
     LOG_INFO("Car set '%s': added %d cars", def.id.c_str(), added);
     return added;

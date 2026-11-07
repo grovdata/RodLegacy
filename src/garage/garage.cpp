@@ -29,9 +29,10 @@ Asset GarageBackground() {
 }
 
 Garage::Garage() : CarScene(GarageBackground()) {
-    signRect = {72, 44, 195, 12};
+    signRect = SrLibDosSr1() ? SDL_Rect{75, 36, 189, 8} : SDL_Rect{72, 44, 195, 12};
 
-    zones = SceneLayout::Load(IsSr2() ? embedded_garage_sr2_toml : embedded_garage_toml);
+    zones = SceneLayout::Load(IsSr2() ? (SrLibDosSr2() ? embedded_garage_dos_sr2_toml : embedded_garage_sr2_toml)
+                              : SrLibDosSr1() ? embedded_garage_dos_toml : embedded_garage_toml);
 
     if (Zone* drink = ZoneById("drink")) drink->onClick = [this] {
         if (!CanInteract()) return;
@@ -57,8 +58,9 @@ Garage::Garage() : CarScene(GarageBackground()) {
         if (!CanInteract()) return;
         Car* car = state.GetCurrentCar();
         if (!car) { bubbles[7]->SetVisible(true); return; }
-        // SR2's main loop 0x257ee8: full at 130.
-        if (car->GetFuelTenths() >= (IsSr2() ? 130 : 140)) { bubbles[kFullTankBubble]->SetVisible(true); return; }
+        // SR2's main loop 0x257ee8: full at 130; SR2 DOS (3925:2104) at 0x96.
+        const int full = !IsSr2() ? 140 : state.GetAssets().IsDos() ? 0x96 : 130;
+        if (car->GetFuelTenths() >= full) { bubbles[kFullTankBubble]->SetVisible(true); return; }
         if (state.GetBankroll() == 0) { bubbles[kGasNotFreeBubble]->SetVisible(true); return; }
         StartTrip();
         state.MoveToScene(SCENE_GAS_STATION);
@@ -447,7 +449,7 @@ Garage::Garage() : CarScene(GarageBackground()) {
     InitBumperDialogs();
 
     if (!IsSr2()) engineBay = std::make_unique<EngineBay>(
-        state.GetCurrentCar()->GetTuneLevel(),
+        state.GetCurrentCar() ? state.GetCurrentCar()->GetTuneLevel() : kPerfectTuneLevel,
         state,
         [this](int buttonIndex) {
             switch (buttonIndex) {
@@ -483,15 +485,33 @@ Garage::Garage() : CarScene(GarageBackground()) {
         },
         [this](Zone& zone) {
             OnEngineBayZoneClicked(zone);
-        }
+        },
+        [this]() { return EngineBayParts(); }
     );
 
 
     // Street Rod 2's jack sheet has the same frames: three poses and the floor patch.
-    auto* jackBitmap = IsSr2() ? state.GetAssets().GetBitmapAsset(
+    Bitmap* jackBitmap = SrLibDos() ? nullptr : IsSr2() ? state.GetAssets().GetBitmapAsset(
                                      {LibAssetRegular, SrLibFileAmigaLibP, SR2_CAR_JACK, SrGame::SR2})
                                : state.GetAssets().GetBitmapAsset(
                                      {LibAssetRegular, SrLibFileAmigaLibP, CAR_JACK_ANIMATION});
+    // DOS: three pictures bottom-aligned in the Amiga's 32x29 cells (SR1 DS:5AAA, SR2 DS:79E6).
+    Bitmap dosJack;
+    if (SrLibDos()) {
+        sdl2::SurfacePtr sheet(SDL_CreateRGBSurfaceWithFormat(0, 128, 29, 32, SDL_PIXELFORMAT_RGBA8888));
+        const int sr1Pics[3] = {34, 35, 36}, sr2Pics[3] = {21, 20, 22};
+        const int* pics = SrLibDosSr2() ? sr2Pics : sr1Pics;
+        for (int c = 0; c < 3 && sheet; c++) {
+            Bitmap* pic = state.GetAssets().GetDosLib2Sprite(pics[c]);
+            if (!pic || !pic->GetSurface()) continue;
+            SDL_Rect dst = {c * 32, 29 - pic->GetSurface()->h, pic->GetSurface()->w, pic->GetSurface()->h};
+            SDL_BlitSurface(pic->GetSurface(), nullptr, sheet.get(), &dst);
+        }
+        if (sheet) {
+            dosJack.LoadSurface(sheet.get());
+            jackBitmap = &dosJack;
+        }
+    }
     if (jackBitmap) {
         const SpriteAnimationInfo* animInfo = GetSpriteAnimationInfo(CAR_JACK_ANIMATION);
         if (animInfo && animInfo->frameCount > 0) {
@@ -513,7 +533,7 @@ Garage::Garage() : CarScene(GarageBackground()) {
 
 
 SDL_Point Garage::GetCarIdlePosition() {
-    int x = SrLibQueryGetCarIdleX(SCENE_GARAGE);
+    int x = SrLibQueryGetCarIdleX(SCENE_GARAGE, state.GetCurrentCar()->GetModel().width);
     int y = SrLibQueryGetCarRoofYOffset(SCENE_GARAGE, state.GetCurrentCar()->GetModel().height);
     return {x, y};
 }
@@ -532,7 +552,8 @@ void Garage::UpdateSign() {
     if (text[0] != '\0') {
         int textWidth = SFont_TextWidth(state.GetAssets().GetMainFont(), text);
         int x = signRect.x + (signRect.w - textWidth) / 2;
-        SFont_Write(signSurface, state.GetAssets().GetMainFont(), x, 45, text);
+        // DOS draws the record's text on its top row.
+        SFont_Write(signSurface, state.GetAssets().GetMainFont(), x, signRect.y + (SrLibDosSr1() ? 0 : 1), text);
     }
 
     if (signTexture) {
@@ -599,7 +620,7 @@ void Garage::DrawScene() {
     DrawSr2Fixtures(false);
 
     if (tireChangePhase != TireChangePhase::IDLE && jackAnim && jackLastFrameRect.w > 0) {
-        SDL_Rect dstRect = {138, 157, jackLastFrameRect.w, jackLastFrameRect.h};
+        SDL_Rect dstRect = {Sr2JackX(), 157, jackLastFrameRect.w, jackLastFrameRect.h};
         jackAnim->DrawWithRects(jackLastFrameRect, dstRect);
     }
 
@@ -628,6 +649,16 @@ void Garage::DrawScene() {
         return;
     }
 
+    // tire_change_anim (0f38:be93) first fills the art's parked jack, LIB2 35's size at (0x88, 0xBA - h), in colour 3.
+    if (SrLibDosSr1() && tireChangePhase != TireChangePhase::IDLE) {
+        if (Bitmap* parked = state.GetAssets().GetDosLib2Sprite(35)) {
+            const SDL_Rect n = parked->GetNaturalSize();
+            const SDL_Rect r = {0x88, 0xBA - n.h, n.w, n.h};
+            SDL_SetRenderDrawColor(renderer, DOS_PALETTE[3].r, DOS_PALETTE[3].g, DOS_PALETTE[3].b, 255);
+            SDL_RenderFillRect(renderer, &r);
+        }
+    }
+
     if (carBitmap != nullptr) {
         SDL_Point p;
         p.x = carx;
@@ -643,7 +674,7 @@ void Garage::DrawScene() {
 
         if (tireChangePhase != TireChangePhase::IDLE) {
             if (jackAnim) {
-                int jackX = IsSr2() ? 138 : (carBitmap->GetRearWheelPos().x + carBitmap->GetFrontWheelPos().x) / 2;
+                int jackX = IsSr2() ? Sr2JackX() : (carBitmap->GetRearWheelPos().x + carBitmap->GetFrontWheelPos().x) / 2;
                 jackAnim->SetPosition(jackX, (int)jackYPos);
                 jackAnim->SetVisible(true);
                 jackAnim->Draw();
@@ -706,6 +737,20 @@ void Garage::DrawScene() {
 
     SDL_RenderCopy(renderer, signTexture, NULL, NULL);
 
+    // DOS: outside the paint dialog SR1 sets register 12 back to the art's own 5, SR2 to the car's paint (5 without
+    // a car).
+    if (paintCanPreview && SrLibDos() && !(paintDialog && activeDialog == paintDialog.get())) {
+        const CarPtr& car = state.GetCurrentCarPtr();
+        const int want = car && SrLibDosSr2() ? static_cast<int>(car->GetColor()) : -1;
+        if (want != dosCanColor) {
+            dosCanColor = want;
+            paintCanPreview->SetVisible(want >= 0);
+            if (want >= 0) {
+                previewColor = car->GetColor();
+                UpdatePaintCanPreview();
+            }
+        }
+    }
     if (paintCanPreview && paintCanPreview->IsVisible()) {
         paintCanPreview->Draw();
     }
@@ -740,6 +785,7 @@ void Garage::DrawScene() {
 
     if (activeDialog && activeDialog->IsVisible()) {
         activeDialog->Draw();
+        if (sr2Tuning && SrLibDosSr2() && activeDialog == sr2BayDialog.get()) DrawSr2DosTimingLight();
     }
 
     // This one has to stay up until acknowledged.
@@ -784,6 +830,10 @@ void Garage::OnSceneEnter() {
 }
 
 void Garage::OnSceneExit() {
+    if (sr2Tuning && SrLibDosSr2()) {
+        sr2Tuning = false;
+        EndSr2TuneSound();
+    }
     lastParkedCar = carBitmap ? state.GetCurrentCarPtr() : CarPtr{};
     CarScene::OnSceneExit();
 }

@@ -1,0 +1,91 @@
+# DOS Street Rod 2: SR.EXE screen 0 (DS:3AD8[0]). The car boxes follow the car (SR2_DATA block 4).
+[[zones]]
+id = "goto_diner"
+text = "Hit the street"
+rect = [0, 53, 40, 72]
+
+[[zones]]
+id = "under_car"
+text = "Under the car"
+rect = [80, 172, 56, 11]
+
+[[zones]]
+id = "newspaper"
+text = "Check out the newspaper"
+rect = [4, 162, 35, 23]
+
+[[zones]]
+id = "select_car"
+text = "Cars"
+rect = [72, 43, 195, 12]
+
+[[zones]]
+id = "tires"
+text = "Change tires"
+rect = [144, 169, 32, 17]
+
+[[zones]]
+id = "menu"
+text = "Time to quit"
+rect = [161, 64, 17, 11]
+
+[[zones]]
+id = "sell_parts"
+text = "Sell parts"
+rect = [139, 70, 13, 15]
+
+[[zones]]
+id = "grudge_night"
+text = "Grudge Night - entry fee $30"
+rect = [198, 63, 22, 20]
+
+[[zones]]
+id = "paint_job"
+text = "New paint job - $20"
+rect = [208, 170, 12, 18]
+
+[[zones]]
+id = "music"
+text = "Squelsh it !"
+rect = [237, 74, 22, 10]
+
+[[zones]]
+id = "car_info"
+text = "Car info"
+rect = [232, 97, 21, 7]
+
+[[zones]]
+id = "gas_can"
+text = "Wanna tank ?"
+rect = [269, 163, 34, 19]
+
+[[zones]]
+id = "calendar"
+text = "Calendar"
+rect = [76, 65, 29, 31]
+
+# Updated at runtime based on car position
+[[zones]]
+id = "rear_bumper"
+text = "Rear bumper"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "front_bumper"
+text = "Front bumper"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "roof"
+text = "The roof"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "transmission"
+text = "Change transmission"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "engine"
+text = "Pop the hood"
+rect = [0, 0, 0, 0]

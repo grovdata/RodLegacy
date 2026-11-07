@@ -70,6 +70,7 @@ private:
     Bitmap bodyChopped;
     Bitmap* body;  // Points to either bodyOriginal or bodyChopped
     CarShadow shadow;
+    bool dosShadow = false;   // SR1 DOS car_draw with its shadow argument set: LIB2 181 instead of the drawn bar
     Bitmap driver;
     CarWheel wheels;
     Bitmap gasCap;
@@ -147,6 +148,7 @@ public:
 
     void SetGasCapRemoved(bool removed);
     void SetShadowVisible(bool visible);
+    void UseDosShadow() { dosShadow = SrLibDosSr1(); UpdatePositions(); }
 
     bool IsGasCapRemoved() const { return gasCapRemoved; }
     

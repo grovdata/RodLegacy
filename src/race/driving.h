@@ -108,6 +108,29 @@ private:
     Bitmap* sr2Grip[2] = {nullptr, nullptr};
     Bitmap* sr2Arm[2] = {nullptr, nullptr};
     void LoadSr2Cockpit();
+
+    // The DOS cockpit: pictures by SR.EXE id (LIB2 1000 + n, LIB3 2000 + n) drawn around the road view.
+    bool dosCockpit = false;
+    std::vector<uint8_t> dosKnobXY;     // steering -24..24
+    std::vector<uint8_t> dosShifter;    // automatic / 3-speed / 4-speed
+    std::vector<uint8_t> dosSr2Pics;    // interiors [3], wheels [9], hood and clock {id, x, y} [6]
+    CarPtr raceCar;   // the car the cockpit shows, held so a pink slip or scrapped car cannot repaint it
+    std::map<int, std::unique_ptr<Bitmap>> dosPainted;
+    int dosPaintColor = -1;
+    Bitmap* DosPic(int pic);
+    void DrawDosPic(int pic, SDL_Rect src, int x, int y);
+    void DrawDosPic(int pic, int x, int y);
+    void DrawDosKnob();
+    void DrawDosShifter(uint16_t dgroup, int y);
+    void DrawDosCracks(const int (&cracks)[3][4]);
+    void DrawDosCockpit();
+    void DrawDosMirrorFinish(int lineTop);
+    void DrawDosClock(int cx, int cy, int base, int hourTip, int hourSide, int minTip, int minSide, int pen);
+    void DrawDosCrash();
+    int DosSr2Word(int at) const;
+    void DrawDosSr2Cockpit();
+    void DrawDosSr2Crash();
+    Uint32 dosCrashStart = 0;
     void SetSr2State(DrivingState state);
     Bitmap* wheelLeftHand1;
     Bitmap* wheelLeftHand2;

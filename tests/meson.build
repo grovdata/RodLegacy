@@ -54,6 +54,7 @@ test_sources = [
     'test_config_packs.cpp',
     'test_sr2_mus.cpp',
     'test_c64_sid.cpp',
+    'test_dos_art.cpp',
     '../src/audio/sr2_mus.cpp',
     '../src/audio/c64_sid.cpp',
     '../src/scenes/intro_player.cpp',

@@ -11,6 +11,10 @@ static const SDL_Rect kTransWindowBounds = {32, 10, 200, 175};
 // The porthole the transmission is clipped to. Not applied to the screws, whose frame selection the
 // sourceRect path would bypass; they already sit inside it.
 static const SDL_Rect kTransViewportMask = {36, 14, 192, 135};
+// DOS slides between rows 0x0E and 0x94.
+static SDL_Rect TransViewportMask() {
+    return SrLibDos() ? SDL_Rect{32, 0x0E, 200, 0x94 - 0x0E} : kTransViewportMask;
+}
 
 // Racing has no documented body asset; by elimination it is ENGINE_TRANSMISSION1 (282). Unconfirmed.
 static AmigaLibAsset TransmissionBitmapAsset(TransmissionType type) {
@@ -39,20 +43,29 @@ static AmigaLibAsset TransmissionBitmapAsset(TransmissionType type) {
 // The original right-aligns the body at x 207 and bottom-aligns it at y 130.
 static const int kTransRightEdge = 207;
 static const int kTransBottomEdge = 130;
-// A part that doesn't fit is shown 24px further left before it bounces back out.
+// A part that doesn't fit stops 24px short of the mount.
 static const int kTransRejectShift = 24;
 
 static SDL_Point TransBitmapDestPos(const SDL_Point& natural, bool rejected = false) {
-    return {kTransRightEdge - (rejected ? kTransRejectShift : 0) - natural.x,
-            kTransBottomEdge - natural.y};
+    const int right = SrLibDos() ? 200 : kTransRightEdge;
+    const int bottom = SrLibDos() ? 0x7D : kTransBottomEdge;
+    // DOS Street Rod 2 rejects 16 short.
+    const int shift = SrLibDosSr2() ? 16 : kTransRejectShift;
+    return {right - (rejected ? shift : 0) - natural.x, bottom - natural.y};
 }
 
 // The head's right edge is pinned at x 203; rows 78 and 96, +10 for the blit.
 static const int kScrewRightEdge = 203;
 
 static SDL_Point ScrewPos(int index) {
+    // DOS: the bolt's top-left.
+    if (SrLibDos()) return {0xB8, index == 0 ? 88 : 103};
     return {kScrewRightEdge, index == 0 ? 88 : 106};
 }
+
+// DOS bolts are 16x6 frames: tightness 1-3, then the falling bolt.
+static constexpr int kDosBoltW = 16;
+static constexpr int kDosBoltH = 6;
 
 // One image, not a sheet: backing out is a left crop of width 4 / 8 / 12, 7 rows tall, pinned by the right edge.
 static constexpr int kScrewCropH = 7;
@@ -66,12 +79,14 @@ static SDL_Rect ScrewCropForState(int state) {
 
 // Cached on first use: Dialog::Draw's no-crop path stomps the shared bitmap's rect once a clip collapses.
 static SDL_Point TransBitmapNaturalSize(AssetManager& assets, AmigaLibAsset asset) {
-    static std::map<AmigaLibAsset, SDL_Point> cache;
-    auto it = cache.find(asset);
+    // Keyed by the art too: a graphics swap changes the sizes.
+    static std::map<std::pair<AmigaLibAsset, bool>, SDL_Point> cache;
+    const std::pair<AmigaLibAsset, bool> key = {asset, SrLibDos()};
+    auto it = cache.find(key);
     if (it != cache.end()) return it->second;
     SDL_Rect r = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset})->GetPosition();
     SDL_Point size = {r.w, r.h};
-    cache.emplace(asset, size);
+    cache.emplace(key, size);
     return size;
 }
 
@@ -87,7 +102,7 @@ DialogBitmap Garage::BuildTransmissionBitmapEntry(TransmissionType type) {
     Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
     SDL_Rect mountRect = TransMountRect(state.GetAssets(), asset);
     DialogBitmap entry{bmp, mountRect, 1};
-    ClipDialogBitmapToRect(entry, kTransViewportMask, mountRect);
+    ClipDialogBitmapToRect(entry, TransViewportMask(), mountRect);
     return entry;
 }
 
@@ -97,10 +112,16 @@ void Garage::ApplyScrewGeometry(int screwIndex, int y) {
     DialogBitmap* db = transmissionInstallDialog->GetBitmap("screw_" + std::to_string(screwIndex));
     if (!db) return;
 
+    if (SrLibDos()) {
+        ClipDialogBitmapToRect(*db, TransViewportMask(), {ScrewPos(screwIndex).x, y, kDosBoltW, kDosBoltH});
+        const int frame = transScrewFalling[screwIndex] ? 4 : 3 - transScrewState[screwIndex];
+        if (db->sourceRect.w > 0) db->sourceRect.x += frame * kDosBoltW;
+        return;
+    }
     SDL_Rect crop = ScrewCropForState(transScrewState[screwIndex]);
     // Right edge pinned: the shank grows out to the left.
     SDL_Rect logical = {ScrewPos(screwIndex).x - crop.w, y, crop.w, crop.h};
-    ClipDialogBitmapToRect(*db, kTransViewportMask, logical);
+    ClipDialogBitmapToRect(*db, TransViewportMask(), logical);
 }
 
 void Garage::UpdateTransScrewVisual(int screwIndex) {
@@ -216,9 +237,9 @@ void Garage::StartTransmissionSlideIn(const Part& newGearbox) {
     Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
     SDL_Rect mountRect = TransMountRect(state.GetAssets(), asset);  // unclipped - the animation's logical endpoint
     transNaturalSize = {mountRect.w, mountRect.h};
-    transSlideEnd = {mountRect.x, mountRect.y};
-    transSlideMid = {mountRect.x - 16, mountRect.y};
-    transSlideStart = {mountRect.x - 16, kTransWindowBounds.y + kTransWindowBounds.h};
+    transSlideEnd = TransBitmapDestPos(transNaturalSize, transRejected);
+    transSlideMid = {transSlideEnd.x - 16, transSlideEnd.y};
+    transSlideStart = {transSlideEnd.x - 16, kTransWindowBounds.y + kTransWindowBounds.h};
 
     bmp->SetVisible(true);
     if (transmissionInstallDialog) {
@@ -227,7 +248,7 @@ void Garage::StartTransmissionSlideIn(const Part& newGearbox) {
             db->bitmap = bmp;
             db->zOrder = 1;
             SDL_Rect logical = {transSlideStart.x, transSlideStart.y, transNaturalSize.x, transNaturalSize.y};
-            ClipDialogBitmapToRect(*db, kTransViewportMask, logical);
+            ClipDialogBitmapToRect(*db, TransViewportMask(), logical);
         }
     }
 
@@ -238,6 +259,11 @@ void Garage::StartTransmissionSlideIn(const Part& newGearbox) {
 void Garage::UpdateTransmissionInstallAnimation(double deltaTime) {
     UpdateScrewFallAnimations(deltaTime);  // runs regardless of phase
 
+    // A rejected part stays short of the mount until the bubble goes.
+    if (transInstallPhase == TransInstallPhase::REJECTED && !bubbles[12]->IsVisible()) {
+        if (DialogBitmap* db = transmissionInstallDialog->GetBitmap("transmission")) db->bitmap->SetVisible(false);
+        transInstallPhase = TransInstallPhase::EMPTY;
+    }
     if (transInstallPhase != TransInstallPhase::SLIDING_IN) return;
     if (!transmissionInstallDialog) return;
     DialogBitmap* db = transmissionInstallDialog->GetBitmap("transmission");
@@ -265,20 +291,15 @@ void Garage::UpdateTransmissionInstallAnimation(double deltaTime) {
     }
 
     SDL_Rect logical = {logicalX, logicalY, transNaturalSize.x, transNaturalSize.y};
-    ClipDialogBitmapToRect(*db, kTransViewportMask, logical);
+    ClipDialogBitmapToRect(*db, TransViewportMask(), logical);
 
     if (transInstallTimer >= SLIDE_UP_DUR + SLIDE_RIGHT_DUR) {
         logical = {transSlideEnd.x, transSlideEnd.y, transNaturalSize.x, transNaturalSize.y};
-        ClipDialogBitmapToRect(*db, kTransViewportMask, logical);
+        ClipDialogBitmapToRect(*db, TransViewportMask(), logical);
 
         if (transRejected) {
-            // Wrong make: shown 24px short of the mount, then taken straight back out.
             transRejected = false;
-            logical = {transSlideEnd.x - kTransRejectShift, transSlideEnd.y,
-                       transNaturalSize.x, transNaturalSize.y};
-            ClipDialogBitmapToRect(*db, kTransViewportMask, logical);
-            db->bitmap->SetVisible(false);
-            transInstallPhase = TransInstallPhase::EMPTY;
+            transInstallPhase = TransInstallPhase::REJECTED;
             bubbles[12]->SetVisible(true);  // partIncompatibleBubble
             state.AdvanceTicks(1200);   // lhood.c 0x2560ec
             return;
@@ -333,6 +354,12 @@ void Garage::ShowTransmissionInstallDialog() {
         SDL_Point p = ScrewPos(i);
         screwZoneRect[i] = {p.x - 4, p.y - 4, 24, 16};
     }
+    if (SrLibDos()) {
+        selectRect = {49, 159, 48, 12};
+        doneRect = {168, 159, 48, 12};
+        screwZoneRect[0] = {184, 89, 17, 7};
+        screwZoneRect[1] = {184, 104, 17, 7};
+    }
 
     Zone screwZone0("trans_screw_0", "Screw", screwZoneRect[0]);
     Zone screwZone1("trans_screw_1", "Screw", screwZoneRect[1]);
@@ -360,7 +387,9 @@ void Garage::ShowTransmissionInstallDialog() {
     cfg.bitmaps["transmission"] = BuildTransmissionBitmapEntry(car->GetGearbox().partType.transmissionType);
 
     // Independent copies, so hiding one screw can't affect the other.
-    Bitmap* boltSrc = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_TRANSMISSION_BOLT});
+    Bitmap* boltSrc = SrLibDos()
+        ? state.GetAssets().GetDosLib2Sprite(SrLibDosSr1() ? 103 : 81)
+        : state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_TRANSMISSION_BOLT});
     for (int i = 0; i < 2; i++) {
         transScrewBitmap[i] = std::make_unique<Bitmap>(*boltSrc);
         transScrewBitmap[i]->SetVisible(true);

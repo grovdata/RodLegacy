@@ -143,7 +143,7 @@ void AdlibEngine::SetRpm(int rpm) {
     if (device == 0) {
         return;
     }
-    Apply(HzForRpm(rpm), VolumeForRpm(rpm, mufflerRemoved));
+    Apply(HzForRpm(rpm == kRpmLimiter ? kRpmMax : rpm), VolumeForRpm(rpm, mufflerRemoved));
 }
 
 void AdlibEngine::SetSceneTone(int tone) {

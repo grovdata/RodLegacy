@@ -250,3 +250,18 @@ TEST_CASE("AdLib siren bends inside its time and writes in sample order") {
 TEST_CASE("an AdLib effect with its timbre missing from the bank is silent") {
     CHECK(adlibfx::Build(adlibfx::Sound::Thud, {}, 0, 0).empty());
 }
+
+TEST_CASE("bent notes: whole semitones land on the note table, halves between") {
+    uint16_t f = 0;
+    int oct = 0;
+    sr2mus::BentFnum(24.0, f, oct);
+    CHECK(f == 343);
+    CHECK(oct == 1);
+    sr2mus::BentFnum(25.0, f, oct);
+    CHECK(f == 364);
+    sr2mus::BentFnum(23.0, f, oct);
+    CHECK(f == 650);
+    CHECK(oct == 0);
+    sr2mus::BentFnum(24.5, f, oct);
+    CHECK(f == 353);
+}

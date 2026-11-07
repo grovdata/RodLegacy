@@ -42,3 +42,34 @@ TEST_CASE("SR2 bay layout: a V8 sits lower than a V6, injection has no carburett
     Sr2BayLayout sc = ComputeSr2BayLayout(2, 8, 1, 0);
     CHECK(sc.bodyScrews.size() == 6);
 }
+
+TEST_CASE("DOS Street Rod 2 bay: parts bottom-aligned on their seats, one bolt each but two on the manifold") {
+    // Small V8, 2-barrel manifold, one 2-barrel carburettor: context 5.
+    Sr2DosBayLayout v8 = ComputeSr2DosBayLayout(1, 0, 0, 1);
+    CHECK(v8.engine.pic == 1062);
+    CHECK(v8.engine.at.x == 26 + 0x18);
+    CHECK(v8.engine.at.y == 171 - 112);
+    CHECK(v8.manifold.pic == 1066);
+    CHECK(v8.manifold.at.y == 0x5B - 34);
+    CHECK(v8.carbs[0].pic == 1069);
+    CHECK(v8.carbs[0].at.x == 87 + 0x18);
+    CHECK(v8.bolts[0].x == 166);
+    CHECK(v8.bolts[1].x == 0x4B);
+    CHECK(v8.bolts[2].x == 0x9A);
+    CHECK(v8.bolts[3].x == 87 + 20);
+    CHECK(v8.bolts[3].y == 66 - 5);
+    CHECK(v8.carbs[1].pic == 0);
+
+    // A V-6 takes the narrow manifold, its right bolt further in.
+    Sr2DosBayLayout v6 = ComputeSr2DosBayLayout(0, 0, 0, 1);
+    CHECK(v6.manifold.pic == 1065);
+    CHECK(v6.bolts[2].x == 0x84);
+    CHECK(v6.carbs[0].at.x == 80 + 0x18);
+
+    // The supercharger has no carburettors and sits a pixel left.
+    Sr2DosBayLayout sc = ComputeSr2DosBayLayout(2, 8, 0, 0);
+    CHECK(sc.manifold.pic == 1208);
+    CHECK(sc.manifold.at.x == 0x38 + 0x18 - 1);
+    CHECK(sc.bolts[2].x == 0x9B);
+    for (const Sr2DosBayPart& c : sc.carbs) CHECK(c.pic == 0);
+}

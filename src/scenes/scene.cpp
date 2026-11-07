@@ -519,7 +519,8 @@ void CarScene::ApplyAnimationEngine(bool drivingIn, bool secondPhase) {
 
 // Moves a whole number of pixels per tick of the original's clock; usually 0 this frame.
 double CarScene::StepCarX(double deltaTime, double pxPerSecond) {
-    const double tick = 1.0 / SCENE_STEP_HZ;
+    // DOS steps once per page flip, which waits a vertical retrace: 70 Hz on VGA (ega_show_page 21a0:182e).
+    const double tick = 1.0 / (SrLibDos() ? 70.0 : SCENE_STEP_HZ);
     const double step = std::round(pxPerSecond * tick);
     stepAccumulator += deltaTime;
     double moved = 0.0;

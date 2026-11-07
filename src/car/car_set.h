@@ -56,6 +56,7 @@ inline bool CarSetFitsGame(const CarSetDef& def, SrGame game) {
 int CarSetForGame(SrGame game);
 
 int CarSetWheelY(int carSet, int bodySpriteHeight);
+int CarSetWheelY(CarSetArt art, int bodySpriteHeight);
 
 // -1 means the car has no such variant.
 struct CarSprites {

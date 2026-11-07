@@ -178,6 +178,8 @@ class Car {
         void AddEngineWearRaw(int raw);
         void AddGearboxWearRaw(int raw);
         void AddTireWearRaw(int raw);
+        // Engine, transmission and tires stop at max.
+        void CapWearRaw(int max);
 
         // The part's data is kept so the bay can lay out the mounts around the hole.
         void RemoveEngine() { engineFitted = false; RecalculatePerformance(); }
@@ -189,7 +191,7 @@ class Car {
         void SetDecal(SrLibCarDecal decal) { this->decal = decal; }
         const std::string& GetCustomDecalPath() const { return customDecalPath; }
         void SetCustomDecalPath(const std::string& path) { customDecalPath = path; }
-        void SetColor(StandardCarColor color) { this->color = color; }
+        void SetColor(StandardCarColor color) { this->color = g_dosPaints ? NearestDosPaint(color) : color; }
         void SetTuneLevel(const int level) { this->tuneLevel = level; RecalculatePerformance(); }
 
         // Keeps the part-free remainder and adds what is bolted on now, the same for any sequence of swaps.

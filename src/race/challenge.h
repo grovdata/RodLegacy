@@ -38,7 +38,8 @@ public:
     bool WantsCarExit()  const { return wantsCarExit; }
 
     // A taunt with no encounter attached, used when the player pops the hood a second time.
-    void Taunt();
+    // chicken: DOS's "Chicken!" for a second look under the hood, instead of an insult.
+    void Taunt(bool chicken = false);
 
     void Reset();
 
@@ -59,8 +60,9 @@ private:
     static constexpr int kMaxBetAttempts = 2;
     int lastRefusal = -1;
     int betAttempts = 0;
-    // The opponent rejected, so Draw() loops back to the race-type menu once the insult clears.
+    // The opponent rejected, so Draw() reopens betRace's bet menu once the insult clears.
     bool insultFromOpponent = false;
+    RaceType betRace = RaceType::Road;
     // Set by Taunt(): nothing is pending when the insult timer runs out.
     bool tauntOnly = false;
 

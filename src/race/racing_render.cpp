@@ -13,7 +13,7 @@
 using namespace racing_internal;
 
 void Racing::PutPixel(SDL_Surface* s, int x, int y, SDL_Color c) {
-    if (!s || x < 0 || x >= s->w || y < 0 || y >= s->h) {
+    if (!s || x < 0 || x >= s->w || y < 0 || y >= s->h || y > hillClipY) {
         return;
     }
     const int offset = y * s->pitch + x * s->format->BytesPerPixel;
@@ -133,7 +133,7 @@ void Racing::RenderMulhollandBackdrop() {
     const int srcY = std::min(8 - e, src->h);
     const int h = std::min(src->h - srcY, 0x51);
     if (sim.FallDirection() != 0) {
-        const SDL_Color cliff = Sr2Pen(0x11, {136, 85, 0, 255});
+        const SDL_Color cliff = RaceColor(Sr2Pen(0x11, {136, 85, 0, 255}), 0xE);
         for (int y = kClipTop + h; y <= kClipBottom; ++y) {
             for (int x = 0; x < GAME_WIDTH; ++x) PutPixel(pixels, x, y, cliff);
         }
@@ -163,7 +163,7 @@ void Racing::DrawMulhollandWalls(int r, bool farBridgeEnd) {
     const RowProjection* C = r >= 2 ? &rows[r - 2] : nullptr;
     if ((track.flags[B.seg] & 0x0080) != 0) return;
     const bool nearBridge = (track.flags[A.seg] & 0x0080) != 0;
-    const SDL_Color brown = Sr2Pen(0x11, {136, 85, 0, 255});
+    const SDL_Color brown = RaceColor(Sr2Pen(0x11, {136, 85, 0, 255}), 0xE);
     const int bottom = kClipBottom;
     const int bend = viewPlayer.heading - track.curve[ClampInt(static_cast<int>(viewPlayer.segPos), 0,
                                                                 kTrackSegments - 1)];
@@ -238,7 +238,7 @@ void Racing::DrawMulhollandBridge(int r) {
     const RowProjection& A = rows[r - 1];
     const RowProjection& B = rows[r];
     if ((track.flags[B.seg] & 0x0080) == 0) return;
-    const SDL_Color red = Sr2Pen(0xf, {204, 34, 34, 255});
+    const SDL_Color red = RaceColor(Sr2Pen(0xf, {204, 34, 34, 255}), 10);
     const int w = kGirderWidth[r];
     auto rect = [&](int x0, int x1, int y0, int y1) {
         if (x0 > x1) std::swap(x0, x1);
@@ -285,18 +285,24 @@ void Racing::DrawMulhollandRail(int r) {
     const RowProjection& A = rows[r - 1];
     const RowProjection& B = rows[r];
     if ((track.right[B.seg] & 0x8000) == 0 || (track.flags[B.seg] & 0x0080) != 0) return;
-    const SDL_Color c = Sr2Pen(4, {136, 85, 0, 255});
+    // DOS fills in pen 5 with pen 2 edges.
+    const SDL_Color c = RaceColor(Sr2Pen(4, {136, 85, 0, 255}), 5);
+    const SDL_Color edge = RaceColor(c, 2);
     if (((railPhaseSeg - B.seg) & 1) != 0) {
         const int w = 30 / (r + 1);
         const int xs[4] = {A.vergeRX - w, A.vergeRX - w, A.vergeRX, A.vergeRX};
         const int ys[4] = {A.yMid - 1, A.yRaw, A.yRaw, A.yMid - 1};
         FillPolygon(xs, ys, 4, c);
+        if (SrLibDos()) {
+            DrawAqueductLine({A.vergeRX - w, A.yMid - 1, A.vergeRX - w, A.yRaw}, edge, kAqueductViewClip);
+            DrawAqueductLine({A.vergeRX, A.yMid - 1, A.vergeRX, A.yRaw}, edge, kAqueductViewClip);
+        }
     }
     const int xs[4] = {B.vergeRX, B.vergeRX, A.vergeRX, A.vergeRX};
     const int ys[4] = {B.yTop, B.yMid, A.yMid, A.yTop};
     FillPolygon(xs, ys, 4, c);
-    DrawAqueductLine({B.vergeRX, B.yTop, A.vergeRX, A.yTop}, c, kAqueductViewClip);
-    DrawAqueductLine({B.vergeRX, B.yMid, A.vergeRX, A.yMid}, c, kAqueductViewClip);
+    DrawAqueductLine({B.vergeRX, B.yTop, A.vergeRX, A.yTop}, edge, kAqueductViewClip);
+    DrawAqueductLine({B.vergeRX, B.yMid, A.vergeRX, A.yMid}, edge, kAqueductViewClip);
 }
 
 bool Racing::IsMulholland() const {
@@ -398,9 +404,9 @@ int Racing::BuildRowTableAndGetLastVisible() {
         row.shoulderRX = ProjectX(p, d, roadDelta, edgeRight + verge);
         row.yRaw = ProjectY(d, rowElevDelta);
         row.y = ClampInt(row.yRaw, kClipTop, kClipBottom + 30);
+        row.yMid = ProjectY(d, rowElevDelta, 50);
         if (mulholland) {
             row.yTop = ProjectY(d, rowElevDelta, 0);
-            row.yMid = ProjectY(d, rowElevDelta, 50);
             row.wallLY = ProjectY(d, rowElevDelta, 100 - track.wallLeft[seg]);
             row.wallRY = ProjectY(d, rowElevDelta, 100 - track.wallRight[seg]);
             // The verge is measured from the full-width edges whatever the road's own width.
@@ -488,7 +494,7 @@ void Racing::RenderMountains(int horizonY) {
                 SDL_GetRGBA(sp, src->format, &r, &g, &b, &a);
                 if (a == 0) { continue; }
                 opaque = true;
-                if (r != kGrassA.r || g != kGrassA.g || b != kGrassA.b) { return 2; }
+                if (r != GrassColor().r || g != GrassColor().g || b != GrassColor().b) { return 2; }
             }
             return opaque ? 1 : 0;
         };
@@ -794,7 +800,8 @@ void Racing::RenderAqueduct() {
             const int y = stars[i].y - kViewOffsetY;
             if (y < kClipTop || y > kClipBottom) continue;
             if (stars[i].x < 0 || stars[i].x >= GAME_WIDTH) continue;
-            PutPixel(pixels, stars[i].x, y, AqueductPen(stars[i].color, {170, 170, 170, 255}));
+            PutPixel(pixels, stars[i].x, y, SrLibDosSr2() ? DosAqueductStarPen(stars[i].color, false)
+                                                          : AqueductPen(stars[i].color, {170, 170, 170, 255}));
         }
 
         // The three fixed sprites sit on the horizon with the stars.
@@ -818,6 +825,12 @@ void Racing::RenderAqueduct() {
 
 // A Street Rod 2 driving-palette pen.
 SDL_Color Racing::AqueductPen(int idx, SDL_Color fallback) const {
+    // DOS: edges 0, trough, openings and box sides 2, walls and box tops 5, wall tops and bands 15.
+    if (SrLibDosSr2()) {
+        const int pen = idx == srrace::AQU_PEN_EDGE ? 0 : idx == 1 ? 2 : idx == srrace::AQU_PEN_CONCRETE ? 5 : 15;
+        const SrLibColor& c = DOS_PALETTE[pen];
+        return {c.r, c.g, c.b, 255};
+    }
     const std::vector<uint16_t> pal = state.GetAssets().GetAssetPalette(
         {LibAssetRegular, SrLibFileAmigaLibP, SR2_DRIVING_PALETTE_ASSET, SrGame::SR2});
     if (idx < 0 || idx >= static_cast<int>(pal.size())) return fallback;
@@ -890,7 +903,7 @@ srrace::AqueductBank Racing::DrawAqueductPass(const srrace::AqueductRow* rows, i
         srrace::AqueductObstacle obstacles[srrace::AQU_VIEW_OBJECT_ROWS * 2];
         const int no = srrace::AqueductBuildObstacles(rows, objectRows, flags, flagBase, bank, bankAngle, obstacles,
                                                       static_cast<int>(std::size(obstacles)));
-        for (int i = 0; i < no; ++i) DrawAqueductShape(obstacles[i], clip);
+        for (int i = 0; i < no; ++i) DrawAqueductShape(obstacles[i], clip, objectRows != srrace::AQU_VIEW_OBJECT_ROWS);
     }
 
     // The long dashes down the middle.
@@ -949,7 +962,43 @@ void Racing::DrawAqueductLine(const srrace::AqueductLine& line, SDL_Color c, con
 
 // One aqushape record, centred on its point. aqushape.c centres both ways -
 // the roadside sprites are bottom aligned - so this cannot share their blit.
-void Racing::DrawAqueductShape(const srrace::AqueductObstacle& o, const SDL_Rect& clip) {
+// DOS: the bright stars in pen 2, the dim in pen 4, the mirror's in pen 5.
+SDL_Color Racing::DosAqueductStarPen(int amigaColor, bool mirror) const {
+    const int pen = amigaColor == srrace::AQU_STAR_COLOR_BRIGHT ? 2 : mirror ? 5 : 4;
+    const SrLibColor& c = DOS_PALETTE[pen];
+    return {c.r, c.g, c.b, 255};
+}
+
+void Racing::DrawAqueductShape(const srrace::AqueductObstacle& o, const SDL_Rect& clip, bool mirror) {
+    // DOS: horizon shapes 0 / 1 are sets 23 / 24, the rocks set 25 by rung (the mirror's three groups on); the variant
+    // by roll, counted the other way from the Amiga phase.
+    if (SrLibDosSr2()) {
+        static constexpr int kVariant[7] = {3, 4, 2, 5, 1, 6, 0};
+        const int set = o.shape == 0 ? 0 : o.shape == 1 ? 1 : 2;
+        const int group = set < 2 ? 0 : (o.shape - srrace::AQU_SHAPE_LADDER_FIRST) + (mirror ? 3 : 0);
+        if (set >= static_cast<int>(dosAqShapes.size()) || group < 0 ||
+            group >= static_cast<int>(dosAqShapes[set].size())) {
+            return;
+        }
+        // Rolled 55 degrees or more: the level variant, each span's ends turned and joined by a line.
+        if (std::abs(aqueductBankAngle) >= 0x37) {
+            // Whatever the caller shifted the drawn anchor by applies to every span.
+            int ax = 0, ay = 0;
+            srrace::AqueductBankPoint(o.bank, o.levelX, o.levelY, ax, ay);
+            const int sx = o.x - ax, sy = o.y - ay;
+            for (const DosShapeLine& h : dosAqShapes[set][group][3]) {
+                int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+                srrace::AqueductBankPoint(o.bank, o.levelX + h.dx, o.levelY + h.dy, x1, y1);
+                srrace::AqueductBankPoint(o.bank, o.levelX + h.dx + h.w, o.levelY + h.dy, x2, y2);
+                const SrLibColor& c = DOS_PALETTE[h.colour & 15];
+                DrawAqueductLine({x1 + sx, y1 + sy, x2 + sx, y2 + sy}, {c.r, c.g, c.b, 255}, clip);
+            }
+            return;
+        }
+        const auto& lines = dosAqShapes[set][group][kVariant[std::clamp(o.phase, 0, 6)]];
+        for (const DosShapeLine& h : lines) DosSpan(o.x + h.dx, o.x + h.dx + h.w, o.y + h.dy, h.colour, clip);
+        return;
+    }
     const srrace::AqueductShapeRect& rect =
         srrace::AqueductShapeRectFor(o.shape, o.phase);
     if (rect.w == 0 || rect.h == 0) {
@@ -987,6 +1036,10 @@ void Racing::DrawAqueductShape(const srrace::AqueductObstacle& o, const SDL_Rect
 // Bit 4 picks the other colour, and which is which depends on the game.
 SDL_Color Racing::DashColorFor(uint16_t flags) const {
     const bool marked = (flags & 0x0010) != 0;
+    // DOS: the finish band in pen 0x0F, the centre dash in pen 4.
+    if (SrLibDosSr2() || (SrLibDosSr1() && sim.Kind() != srrace::RaceKind::Grudge)) {
+        return RaceColor({}, marked ? 0x0F : 4);
+    }
     // A grudge race is Street Rod 2 content whichever game booted it, so it
     // takes Street Rod 2's colours even when started from Street Rod.
     if (state.GetAssets().GetGame() == SrGame::SR2 ||
@@ -1024,15 +1077,15 @@ void Racing::RenderRoad(int lastVisible, int onlyBand) {
             RenderMulhollandBackdrop();
             return;
         }
-        // The whole surface: the bottom rows show through the side-mirror gap.
-        for (int y = kClipTop; y < GAME_RACING_HEIGHT; ++y) {
+        // The whole surface: the bottom rows show through the side-mirror gap. DOS has its ground from RenderDosSky.
+        for (int y = kClipTop; y < GAME_RACING_HEIGHT && !SrLibDosSr1(); ++y) {
             for (int x = 0; x < GAME_WIDTH; ++x) {
-                PutPixel(pixels, x, y, kGrassA);
+                PutPixel(pixels, x, y, GrassColor());
             }
         }
     }
-    const SDL_Color vergeColor = Sr2Pen(4, {136, 85, 0, 255});
-    const SDL_Color grassColor = Sr2Pen(0xe, kGrassA);
+    const SDL_Color vergeColor = RaceColor(Sr2Pen(4, {136, 85, 0, 255}), 2);
+    const SDL_Color grassColor = RaceColor(Sr2Pen(0xe, GrassColor()), 9);
     // jdraw.c FUN_0023b97c for band r = k + 1: the verge in pen 4 except on a bridge, then grass in pen 0xe out to
     // the screen edge on a side whose row r-1 has no wall. A bridge ending in rows 10..14 trims the grass.
     auto drawVerge = [&](int y, int vl, int lx, int rx, int vr, uint16_t flags, int k) {
@@ -1090,7 +1143,7 @@ void Racing::RenderRoad(int lastVisible, int onlyBand) {
             }
             const bool city = (flags & 0x0001) != 0;
             // The road is black everywhere, town included (playtested).
-            const SDL_Color roadColor = kRoadA;
+            const SDL_Color roadColor = RoadColor();
             const int drawL = std::max(0, left);
             const int drawR = std::min(GAME_WIDTH - 1, right);
             for (int x = drawL; x <= drawR; ++x) {
@@ -1102,10 +1155,10 @@ void Racing::RenderRoad(int lastVisible, int onlyBand) {
                     const int curbL = drawL + i;
                     const int curbR = drawR - i;
                     if (curbL >= 0 && curbL < GAME_WIDTH) {
-                        PutPixel(pixels, curbL, y, kCurbGray);
+                        PutPixel(pixels, curbL, y, CurbColor());
                     }
                     if (curbR >= 0 && curbR < GAME_WIDTH) {
-                        PutPixel(pixels, curbR, y, kCurbGray);
+                        PutPixel(pixels, curbR, y, CurbColor());
                     }
                 }
             }
@@ -1128,7 +1181,7 @@ void Racing::RenderRoad(int lastVisible, int onlyBand) {
         const int yStart = ClampInt(row0.y, kClipTop, GAME_RACING_HEIGHT - 1);
         const int dy = std::max(1, row0.y - row1.y);
         const uint16_t nearFlags = track.flags[row0.seg];
-        const SDL_Color nearRoadColor = kRoadA;
+        const SDL_Color nearRoadColor = RoadColor();
         for (int y = yStart; y < GAME_RACING_HEIGHT; ++y) {
             const int extra = y - row0.y;
             const int lx = row0.leftX + ((row0.leftX - row1.leftX) * extra) / dy;
@@ -1155,8 +1208,8 @@ void Racing::RenderRoad(int lastVisible, int onlyBand) {
         }
     }
 
-    if (mulholland) {
-        return;   // the backdrop already holds the sky
+    if (mulholland || SrLibDosSr1()) {
+        return;   // the backdrop, or DOS's RenderDosSky, already holds the sky
     }
     // Everything above the road's vanishing row is sky: the range stands on it.
     const int skyEnd = ClampInt(rows[lastVisible].y, kClipTop, kClipBottom);
@@ -1264,12 +1317,12 @@ void Racing::DrawTownWalls(int lastVisible) {
                 for (int y = std::max(kClipTop, nearTop);
                      y <= std::min(kClipBottom, nearRow.y - 2); ++y) {
                     for (int x = lo; x <= hi; ++x) {
-                        PutPixel(pixels, x, y, kTownWallDark);
+                        PutPixel(pixels, x, y, TownWallDarkColor());
                     }
                 }
                 const int kerb = ClampInt(nearRow.y - 1, kClipTop, kClipBottom);
                 for (int x = lo; x <= hi; ++x) {
-                    PutPixel(pixels, x, kerb, kTownUpper);
+                    PutPixel(pixels, x, kerb, TownUpperColor());
                 }
             }
         }
@@ -1284,7 +1337,7 @@ void Racing::DrawTownWalls(int lastVisible) {
             const int xNear = side ? nearRow.shoulderRX : nearRow.shoulderLX;
 
             quad(xFar, farTop, farRow.y, xNear, nearTop, nearRow.y,
-                 (f & 0x0010) ? kTownWallDark : kTownWallGrey);
+                 (f & 0x0010) ? TownWallDarkColor() : TownWallGreyColor());
 
             // Bit 2 stacks a storey above the kerb wall: full height, or half when bit 3 is clear.
             if (f & 0x0004) {
@@ -1293,7 +1346,7 @@ void Racing::DrawTownWalls(int lastVisible) {
                 const int farUp = (f & 0x0008) ? farH : farH / 2;
                 const int nearUp = (f & 0x0008) ? nearH : nearH / 2;
                 quad(xFar, farTop - farUp, farTop, xNear, nearTop - nearUp, nearTop,
-                     kTownUpper);
+                     TownUpperColor());
 
                 // Where a block starts, cap it with a flat end face so a cross street reads as a street.
                 const uint16_t fNear = side ? track.right[nearRow.seg]
@@ -1302,7 +1355,7 @@ void Racing::DrawTownWalls(int lastVisible) {
                     const int xOuter = 2 * xNear - xFar;
                     const int yTop = nearTop - nearUp;
                     quad(xOuter, yTop, nearTop - 1, xNear - 1, yTop, nearTop - 1,
-                         kTownWallDark);
+                         TownWallDarkColor());
                 }
             }
         }
@@ -1424,6 +1477,7 @@ void Racing::DrawRoadsideAndArchSprites(int lastVisible) {
         }
     }
     for (int k = mulholland ? kForwardRows - 1 : std::min(lastVisible, kForwardRows - 1); k >= 1; --k) {
+        hillClipY = INT_MAX;
         if (mulholland) {
             DrawMulhollandWalls(k, mulhollandFarBridgeEnd);
             if (k <= lastVisible) {
@@ -1435,7 +1489,32 @@ void Racing::DrawRoadsideAndArchSprites(int lastVisible) {
                 continue;
             }
         }
+        for (int j = 0; j < k &&::state.GetAssets().GetHillOcclusionRef(); ++j) {
+            hillClipY = std::min(hillClipY, rows[j].y);
+        }
         const int seg = rows[k].seg;
+        const bool dosSr2 = SrLibDosSr2() && !aqueductPreview;
+        if (dosSr2 && seg >= 0 && seg < kTrackSegments) {
+            DrawDosSr2RoadsideRow(k);
+            if (mulholland) {
+                DrawMulhollandBridge(k);
+                DrawMulhollandRail(k);
+            }
+            // Grudge Night's barrier walls (0dcb:597e) from the road up to the 1950 row, blocks of five segments.
+            if ((DosSr2Mode() & 6) && k >= 1) {
+                const RowProjection& p = rows[k];
+                const RowProjection& q = rows[k - 1];
+                const int v = std::abs(14 - k - static_cast<int>(viewPlayer.segPos) + sim.StartSegment()) % 10;
+                const SDL_Color c = RaceColor({}, v < 5 ? 0x0B : 4);
+                for (const bool right : {true, false}) {
+                    const int xp = right ? p.rightX : p.leftX, xq = right ? q.rightX : q.leftX;
+                    const int xs[4] = {xp, xp, xq, xq};
+                    const int ys[4] = {p.yMid, p.yRaw, q.yRaw, q.yMid};
+                    FillPolygon(xs, ys, 4, c);
+                }
+            }
+            continue;
+        }
         if (seg >= 0 && seg < kTrackSegments) {
             // Nearest last, so a closer hazard covers one behind it.
             if ((track.flags[seg] & srrace::HAZARD_OIL_FLAG) != 0) {
@@ -1446,6 +1525,10 @@ void Racing::DrawRoadsideAndArchSprites(int lastVisible) {
             }
         }
         if (seg < 0 || seg >= kTrackSegments) {
+            continue;
+        }
+        if (SrLibDosSr1()) {
+            DrawDosRoadsideRow(k);
             continue;
         }
         const uint16_t L = track.left[seg];
@@ -1516,6 +1599,7 @@ void Racing::DrawRoadsideAndArchSprites(int lastVisible) {
         }
     }
 
+    hillClipY = INT_MAX;
     // Row 0 is the extra near row this port adds ahead of the original's.
     if (sim.Kind() == srrace::RaceKind::Grudge && rows[0].seg == grudgeTreeSeg) {
         DrawStopLights(0);
@@ -1527,6 +1611,9 @@ void Racing::DrawRoadsideAndArchSprites(int lastVisible) {
 Bitmap* Racing::OpponentSpriteForState(int state) const {
     if (state < 0 || state > 12) {
         return nullptr;
+    }
+    if (SrLibDosSr1() || (DosSr2Opponents() && !aqueductPreview)) {
+        return opponentCarType == 2 ? dosCop[state].get() : dosOpp[state].get();
     }
     if (::state.GetAssets().GetGame() == SrGame::SR2 && !sr1BodyInSr2) {
         return opponentCarType == 2 ? sr2Cop[state].get() : sr2Opp[state][srrace::AQU_OPP_LEVEL_TILT].get();
@@ -1627,7 +1714,8 @@ void Racing::DrawNpcCar(int lastVisible) {
     }
     y = std::max(crest.y, y);
     if (state == 2) {
-        y = std::min(y, kClipBottom);   // the nearest frame stops at the viewport floor
+        // The nearest frame stops at the viewport floor; DOS's is row 0x65.
+        y = std::min(y, SrLibDosSr1() ? 0x65 - kViewOffsetY : kClipBottom);
     }
     DrawSprite(sprite, x - src->w / 2, y, false, true);
 }
@@ -1736,7 +1824,8 @@ void Racing::DrawAqueductMirror() {
             int y = stars[i].y - kViewOffsetY;
             if (aqueductBankAngle != 0) srrace::AqueductBankPoint(skyBank, x, y, x, y);
             if (x < c.x || x >= c.x + c.w || y < c.y || y >= c.y + c.h) continue;
-            PutPixel(pixels, x, y, AqueductPen(stars[i].color, {170, 170, 170, 255}));
+            PutPixel(pixels, x, y, SrLibDosSr2() ? DosAqueductStarPen(stars[i].color, true)
+                                                 : AqueductPen(stars[i].color, {170, 170, 170, 255}));
         }
     }
 
@@ -1772,42 +1861,77 @@ void Racing::DrawRearviewMirror() {
         DrawAqueductMirror();
         return;
     }
-    if (state.GetAssets().GetGame() == SrGame::SR2) {
+    // DOS Street Rod 2 projects its mirror as Street Rod does (road_project_mirror 0dcb:0ce4).
+    const bool dosSr2 = SrLibDosSr2();
+    if (state.GetAssets().GetGame() == SrGame::SR2 && !dosSr2) {
         DrawRearviewMirrorSr2();
         return;
     }
+    const bool mul = dosSr2 && IsMulholland();
+    const int verge = mul ? 200 : 400;
     constexpr int kRows = 8;
     const srrace::CarState& p = viewPlayer;
     const int segBase = ClampInt(static_cast<int>(p.segPos), 0, kTrackSegments - 1);
     const bool grudge = sim.Kind() == srrace::RaceKind::Grudge;
 
-    auto mirrorX = [&](int d, int lat, int roadDelta) { return srrace::ProjectMirrorX(p.lateral, d, lat, roadDelta); };
-    auto mirrorY = [](int d, int base, int rowC) { return srrace::ProjectMirrorY(d, base, rowC); };
+    // DOS Street Rod 2 (1dcb:06ba / 070e) does not round, and its camera drops in a fall.
+    const int cameraY = 1900 - (dosSr2 ? FallDrop() : 0);
+    auto mirrorX = [&](int d, int lat, int roadDelta) {
+        return dosSr2 ? srrace::ProjectMirrorXSr2(p.lateral, d, lat, roadDelta)
+                      : srrace::ProjectMirrorX(p.lateral, d, lat, roadDelta);
+    };
+    auto mirrorY = [&](int d, int base, int rowC) {
+        return dosSr2 ? srrace::ProjectMirrorYSr2(d, base, rowC, cameraY) : srrace::ProjectMirrorY(d, base, rowC);
+    };
 
     // Height and curve deltas are negated relative to the forward view.
     struct MirrorRow {
-        int y, left, right, shoulderL, shoulderR, archY;
+        int y, left, right, shoulderL, shoulderR, archY, farR, hillL, hillR, y1950;
     };
     MirrorRow mrows[kRows];
     for (int j = 0; j < kRows; ++j) {
         const int seg = ClampInt(segBase - j, 0, kTrackSegments - 1);
-        const int d = j == 0 ? 8 : p.scrollAcc + 8 * j;
+        // SR2 drops the scroll term from row 5 on, and clamps Mulholland's first row.
+        const int d = j == 0 ? 8 : (dosSr2 && j >= 5) ? 8 * j : p.scrollAcc + 8 * j;
         const int rowC = grudge ? 0 : track.elev[seg] - p.elevAtCar;
-        const int roadDelta = track.curve[seg] - p.heading;
+        int roadDelta = track.curve[seg] - p.heading;
+        if (j == 0 && mul) roadDelta = roadDelta > 0x3C ? 0x46 : roadDelta < -0x3C ? -0x46 : roadDelta;
         int16_t edgeLeft = 1500;
         int16_t edgeRight = 3300;
-        srrace::RoadEdges(track.flags[seg], edgeLeft, edgeRight);
+        if (dosSr2) srrace::RoadEdgesSr2(track.flags[seg], true, edgeLeft, edgeRight);
+        else srrace::RoadEdges(track.flags[seg], edgeLeft, edgeRight);
         MirrorRow& row = mrows[j];
         row.y = mirrorY(d, 2000, rowC);
         row.left = mirrorX(d, edgeLeft, roadDelta);
         row.right = mirrorX(d, edgeRight, roadDelta);
-        row.shoulderL = mirrorX(d, 1100, roadDelta);
-        row.shoulderR = mirrorX(d, 3700, roadDelta);
+        row.shoulderL = mirrorX(d, 1500 - verge, roadDelta);
+        row.shoulderR = mirrorX(d, 3300 + verge, roadDelta);
+        row.farR = mirrorX(d, 3300 + 4 * verge, roadDelta);
         row.archY = mirrorY(d, 1900, rowC);
+        // Hill tops, read from the segments ahead as the original does.
+        const int wallSeg = ClampInt(segBase + j, 0, kTrackSegments - 1);
+        row.hillL = mirrorY(d, 2000 - track.wallLeft[wallSeg], rowC);
+        row.hillR = mirrorY(d, 2000 - track.wallRight[wallSeg], rowC);
+        row.y1950 = mirrorY(d, 1950, rowC);
     }
 
-    MirrorRect(kMirrorLeft, kMirrorRight, kMirrorTop, kMirrorBottom, kSkyColor);
-    if (rearviewMirrorSprite && rearviewMirrorSprite->GetSurface()) {
+    if (SrLibDosSr1()) {
+        // DOS: the mirror's backdrop under its road.
+        if (Bitmap* bg = state.GetAssets().GetDosLib2Sprite(9)) {
+            const SDL_Rect n = bg->GetNaturalSize();
+            DosBlit(bg, {0, 0, n.w, n.h}, 0xF0, 0x12 - kViewOffsetY);
+        }
+    } else if (dosSr2) {
+        // mirror_draw_backdrop 0dcb:57a6: LIB3 2005 rows 2..26, then the sky's top rows on the far row.
+        DosBlit(DosSr2Picture(2005), {0, 2, 0x50, 0x19}, 0xF0, 0x14 - kViewOffsetY);
+        const int skyY = mrows[kRows - 1].y - (mul ? 10 : 2);
+        const int skyH = mul ? 0x14 : 2;
+        const int y0 = std::max(skyY, 0x16), y1 = std::min(skyY + skyH, 0x2A + 1);
+        if (y1 > y0) DosBlit(DosSr2Picture(mul ? 2037 : 2063), {0, y0 - skyY, 0x50, y1 - y0}, 0xF0, y0 - kViewOffsetY);
+    } else {
+        MirrorRect(kMirrorLeft, kMirrorRight, kMirrorTop, kMirrorBottom, kSkyColor);
+    }
+    if (!dosSr2 && rearviewMirrorSprite && rearviewMirrorSprite->GetSurface()) {
         const SDL_Surface* h = rearviewMirrorSprite->GetSurface();
         MirrorBlit(rearviewMirrorSprite.get(),
                    {0, 0, static_cast<uint16_t>(h->w), static_cast<uint16_t>(std::min(2, h->h))}, 240,
@@ -1818,10 +1942,55 @@ void Racing::DrawRearviewMirror() {
         return state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, static_cast<AmigaLibAsset>(id)});
     };
 
-    const SDL_Color grass = kGrassA;
-    const SDL_Color sidewalk = kCurbGray;
+    const SDL_Color grass = GrassColor();
+    const SDL_Color sidewalk = CurbColor();
     const srrace::NpcState& ai = sim.NpcAi();
     const int npcRow = static_cast<int>(viewPlayer.segPos) - static_cast<int>(viewNpc.segPos);
+
+    // DOS Street Rod 2's Mulholland and Grudge Night extras (openrod2 road.c mirror_draw, 1dcb:5aee), screen
+    // coordinates. The 1950 row is written twice per row from row 1 on, so row k reads entry k of that list.
+    const SDL_Rect sr2Clip = {0xF0, 0x16 - kViewOffsetY, 0x50, 0x15};
+    int y1950[2 * kRows] = {};
+    for (int j = 0; j < kRows; ++j) {
+        if (j == 0) y1950[0] = mrows[0].y1950;
+        else y1950[2 * j - 1] = y1950[2 * j] = mrows[j].y1950;
+    }
+    auto sr2Poly = [&](std::initializer_list<SDL_Point> pts, int pen) {
+        int xs[6], ys[6], n = 0;
+        for (const SDL_Point& q : pts) {
+            xs[n] = q.x;
+            ys[n] = q.y - kViewOffsetY;
+            ++n;
+        }
+        FillPolygon(xs, ys, n, RaceColor({}, pen), &sr2Clip);
+    };
+    auto sr2Line = [&](int x0, int y0, int x1, int y1, int pen) {
+        DrawAqueductLine({x0, y0 - kViewOffsetY, x1, y1 - kViewOffsetY}, RaceColor({}, pen), sr2Clip);
+    };
+    auto flagsAt = [&](int s) { return track.flags[ClampInt(s, 0, kTrackSegments - 1)]; };
+    // mirror_hill: one side's hillside, pen 0xE (side -1 left, 1 right).
+    auto sr2Hill = [&](int k, int side) {
+        const int fall = sim.FallDirection();
+        const int edge = side < 0 ? 0xF0 : 0x13F;
+        auto xs = [&](int i) { return side < 0 ? mrows[i].shoulderL : mrows[i].shoulderR; };
+        auto xe = [&](int i) { return side < 0 ? mrows[i].left : mrows[i].right; };
+        auto ty = [&](int i) { return side < 0 ? mrows[i].hillL : mrows[i].hillR; };
+        auto gy = [&](int i) { return mrows[i].y; };
+        if (fall == -side || gy(k - 1) == ty(k - 1)) return;
+        const bool bridge = k != 1 && (flagsAt(segBase - 2 - k) & 0x80);
+        const bool inside = side < 0 ? 0xF0 < xs(k) : xs(k) < 0x13F;
+        const bool inside1 = side < 0 ? 0xF0 < xs(k - 1) : xs(k - 1) < 0x13F;
+        if (!bridge) {
+            sr2Poly({{edge, ty(k - 1)}, {xs(k - 1) - fall, gy(k - 1)}, {xs(k) + fall, gy(k)}, {edge, ty(k)}}, 0xE);
+            if (k == 1 && inside) sr2Poly({{edge, ty(k - 1)}, {xs(k), gy(k)}, {edge, gy(k)}}, 0xE);
+            else if (k >= 2 && gy(k - 2) == ty(k - 2) && inside1)
+                sr2Poly({{edge, ty(k - 1)}, {xs(k - 1), gy(k - 1)}, {edge, gy(k - 1)}}, 0xE);
+        } else {
+            sr2Poly({{edge, ty(k - 1)}, {xs(k - 1), gy(k - 1)}, {xs(k), gy(k)}, {edge, ty(k)}}, 0xE);
+            sr2Poly({{edge, ty(k - 1)}, {xs(k - 1), gy(k - 1)}, {xe(k - 1), gy(k - 1)}, {xe(k - 2), gy(k - 2)},
+                     {xe(k - 2), 0x2A}, {edge, 0x2A}}, 0xE);
+        }
+    };
 
     for (int k = kRows - 1; k >= 1; --k) {
         const MirrorRow& row = mrows[k];
@@ -1832,6 +2001,48 @@ void Racing::DrawRearviewMirror() {
         const uint16_t Lf = track.left[seg];
         const uint16_t Rf = track.right[seg];
         const bool city = (F & 0x0001) != 0;
+        if (mul && !(F & 0x80)) {
+            sr2Hill(k, -1);
+            sr2Hill(k, 1);
+        }
+        // The fronts of the buildings in town (1dcb:4e70): pen 3 (2 with side flag 0x10), an upper storey in pen 4
+        // with side flag 4 (half as high on the left, as high on the right), the end wall before a crossing.
+        if (dosSr2 && city && !(F & 4)) {
+            const uint16_t fNear = flagsAt(seg + 1);
+            for (const bool left : {true, false}) {
+                const uint16_t u = left ? Lf : Rf;
+                const uint16_t uNear = left ? track.left[ClampInt(seg + 1, 0, kTrackSegments - 1)]
+                                            : track.right[ClampInt(seg + 1, 0, kTrackSegments - 1)];
+                const int xNear = left ? nearRow.shoulderL : nearRow.shoulderR, xFar = left ? row.shoulderL : row.shoulderR;
+                const int p1 = left ? xNear : xFar, p2 = left ? xFar : xNear;
+                const int p3 = left ? nearRow.y : row.y, p4 = left ? row.y : nearRow.y;
+                const int p5 = left ? row.archY : nearRow.archY, p6 = left ? nearRow.archY : row.archY;
+                const bool full = !left;
+                sr2Poly({{p1, p3}, {p2, p4}, {p2, p5}, {p1, p6}}, (u & 0x10) ? 2 : 3);
+                if (u & 4) {
+                    const int d = full ? 1 : 2;
+                    sr2Poly({{p1, p6}, {p2, p5}, {p2, (p5 - p4) / d + p5}, {p1, (p6 - p3) / d + p6}}, 4);
+                }
+                if (fNear & 4) {
+                    if (left) {
+                        MirrorSpan(0xF0, p1, p3 - 1, RaceColor({}, 4));
+                        for (int y = p6; y < p3 - 1; ++y) MirrorSpan(0xF0, p1, y, RaceColor({}, 2));
+                    } else {
+                        MirrorSpan(p2, 0x13F, p4 - 1, RaceColor({}, 4));
+                        for (int y = p5; y < p4 - 1; ++y) MirrorSpan(p2, 0x13F, y, RaceColor({}, 2));
+                    }
+                }
+                if ((u & 4) && !(uNear & 4)) {
+                    if (left) {
+                        const int y0 = full ? p6 * 2 - p3 : p6 - ((p3 - p6) >> 1);
+                        if (p1 * 2 - p2 <= p1 - 1) for (int y = y0; y < p6; ++y) MirrorSpan(p1 * 2 - p2, p1 - 1, y, RaceColor({}, 2));
+                    } else {
+                        const int y0 = full ? p5 * 2 - p4 : p5 - ((p4 - p5) >> 1);
+                        if (p2 + 1 <= p2 * 2 - p1) for (int y = y0; y < p5; ++y) MirrorSpan(p2 + 1, p2 * 2 - p1, y, RaceColor({}, 2));
+                    }
+                }
+            }
+        }
 
         auto slope = [](int xNear, int yNear, int xFar, int yFar) {
             return yFar == yNear ? 0 : static_cast<int16_t>((xFar - xNear) * 16) / (yFar - yNear);
@@ -1858,10 +2069,19 @@ void Racing::DrawRearviewMirror() {
                 } else {
                     MirrorSpan(r, sr, y, sidewalk);
                 }
+            } else if (mul) {
+                // Gravel shoulders in pen 2, grass only where no hillside rises.
+                if (!(F & 0x80)) {
+                    MirrorSpan(sl - 6, l, y, RaceColor({}, 2));
+                    MirrorSpan(r, sr + 6, y, RaceColor({}, 2));
+                }
+                if (nearRow.hillL == nearRow.y) MirrorSpan(0xF0, l, y, grass);
+                if (nearRow.hillR == nearRow.y) MirrorSpan(r, 0x13F, y, grass);
+                MirrorSpan(l, r, y, RoadColor());
             } else {
-                MirrorSpan(kMirrorLeft, l, y, grass);
-                MirrorSpan(r, kMirrorRight, y, grass);
-                MirrorSpan(l, r, y, kRoadA);
+                MirrorSpan(dosSr2 ? 0xF0 : kMirrorLeft, l, y, grass);
+                MirrorSpan(r, dosSr2 ? 0x13F : kMirrorRight, y, grass);
+                MirrorSpan(l, r, y, RoadColor());
             }
             // The mirror's centre line width table is all zeros.
             if (F & 0x0008) {
@@ -1872,7 +2092,7 @@ void Racing::DrawRearviewMirror() {
             r16 += dr;
             l = l16 >> 4;
             r = r16 >> 4;
-            if (city) {
+            if (city || mul) {
                 sl16 += dsl;
                 sr16 += dsr;
                 sl = sl16 >> 4;
@@ -1880,7 +2100,64 @@ void Racing::DrawRearviewMirror() {
             }
         }
 
-        if ((F & 0x0004) == 0) {
+        if (dosSr2) {
+            DrawDosSr2MirrorRow(k, {seg, row.y, static_cast<int16_t>(row.y - 4 * (row.y - row.archY)), row.left,
+                                    row.right, row.shoulderL, row.shoulderR, row.farR}, Lf, Rf, F);
+            const auto top = [&](const MirrorRow& m) { return static_cast<int16_t>(m.y - 4 * (m.y - m.archY)); };
+            if (mul && !((F & 4) && city)) {
+                // Bridge sides and where a bridge starts, pen 10, 1 px girders (DS:7E52 row 13 + k).
+                if ((F & 0x80) && (flagsAt(seg + 1) & 0x80) && (flagsAt(seg + 2) & 0x80)) {
+                    const int p1 = nearRow.left, p2 = nearRow.right, p3 = top(nearRow), p4 = nearRow.y;
+                    const int p5 = row.left, p6 = row.right, p7 = top(row), p8 = row.y;
+                    const bool odd = ((segBase - k + 0xE) % 2) != 0 && k < 4;
+                    for (int w = 2; w != 0; --w) {
+                        sr2Line(p1 - w, p3, p1 - w, p4, 10);
+                        sr2Line(p2 + w, p3, p2 + w, p4, 10);
+                        sr2Line(p1, p3 + w - 1, p2, p3 + w - 1, 10);
+                        const int a = odd ? p3 : p4, b = odd ? p8 : p7;
+                        sr2Line(p1 - w, a, p5 - w, b, 10);
+                        sr2Line(p2 + w, a, p6 + w, b, 10);
+                        sr2Line(p1 - w, p3, p5 - w, p7, 10);
+                        sr2Line(p2 + w, p3, p6 + w, p7, 10);
+                        sr2Line(p1 - w, p4, p5 - w, p8, 10);
+                        sr2Line(p2 + w, p4, p6 + w, p8, 10);
+                    }
+                }
+                if ((F & 0x80) && !(flagsAt(seg - 1) & 0x80)) {
+                    for (int w = 2; w != 0; --w) {
+                        sr2Line(row.left - w, top(row), row.left - w, row.y, 10);
+                        sr2Line(row.right + w, top(row), row.right + w, row.y, 10);
+                        sr2Line(row.left, top(row) + w - 1, row.right, top(row) + w - 1, 10);
+                    }
+                }
+                // The guard rail: a post every other segment, the rail band between 1900 and 1950.
+                if ((Rf & 0x8000) && !(F & 0x80)) {
+                    if (((railPhaseSeg - k) - segBase + 7) % 2 != 0) {
+                        const int a = -10 / (k + 1) + nearRow.shoulderR;
+                        sr2Poly({{a, y1950[k - 1] - 1}, {a, nearRow.y}, {nearRow.shoulderR, nearRow.y},
+                                 {nearRow.shoulderR, y1950[k - 1] - 1}}, 5);
+                        sr2Line(a, y1950[k - 1] - 1, a, nearRow.y, 2);
+                        sr2Line(nearRow.shoulderR, y1950[k - 1] - 1, nearRow.shoulderR, nearRow.y, 2);
+                    }
+                    sr2Poly({{row.shoulderR, row.archY - 1}, {row.shoulderR, y1950[k]},
+                             {nearRow.shoulderR, y1950[k - 1]}, {nearRow.shoulderR, nearRow.archY - 1}}, 5);
+                    sr2Line(row.shoulderR, row.archY - 1, nearRow.shoulderR, nearRow.archY - 1, 2);
+                    sr2Line(row.shoulderR, y1950[k], nearRow.shoulderR, y1950[k - 1], 2);
+                }
+            }
+            // Grudge Night's barrier walls (0dcb:597e), blocks of five segments in pens 0xB and 4.
+            if (DosSr2Mode() & 6) {
+                const int v = std::abs(7 - k - segBase + sim.StartSegment()) % 10;
+                const int pen = v < 5 ? 0x0B : 4;
+                sr2Poly({{row.right, y1950[k]}, {row.right, row.y}, {nearRow.right, nearRow.y},
+                         {nearRow.right, y1950[k - 1]}}, pen);
+                sr2Poly({{row.left, y1950[k]}, {row.left, row.y}, {nearRow.left, nearRow.y},
+                         {nearRow.left, y1950[k - 1]}}, pen);
+            }
+        } else if (SrLibDos()) {
+            DrawDosMirrorRow(k, row.left, row.right, row.shoulderL, row.shoulderR, row.y,
+                             static_cast<int16_t>(row.y - 4 * (row.y - row.archY)), Lf, Rf, F);
+        } else if ((F & 0x0004) == 0) {
             if (F & 0xf000) {
                 const int top = static_cast<int16_t>(row.y - 4 * (row.y - row.archY));
                 MirrorRect(row.left, row.left, top, row.y, kArchColor);
@@ -1956,9 +2233,11 @@ void Racing::DrawRearviewMirror() {
 }
 
 void Racing::MirrorSpan(int x0, int x1, int y, SDL_Color c) {
-    if (y < kMirrorTop || y > kMirrorBottom) return;
+    // DOS Street Rod 2 clips to the whole mirror, 0xF0..0x13F by 0x16..0x2A.
+    const bool dosSr2 = SrLibDosSr2();
+    if (y < kMirrorTop || y > (dosSr2 ? 0x2A : kMirrorBottom)) return;
     if (x0 > x1) std::swap(x0, x1);
-    for (int x = std::max(x0, kMirrorLeft); x <= std::min(x1, kMirrorRight); ++x) {
+    for (int x = std::max(x0, dosSr2 ? 0xF0 : kMirrorLeft); x <= std::min(x1, dosSr2 ? 0x13F : kMirrorRight); ++x) {
         PutPixel(pixels, x, y - kViewOffsetY, c);
     }
 }
@@ -2062,11 +2341,11 @@ void Racing::DrawRearviewMirrorSr2() {
     }
 
     const SDL_Color black = Sr2Pen(0, kSkyColor);
-    const SDL_Color pen3 = Sr2Pen(3, kCurbGray);
+    const SDL_Color pen3 = Sr2Pen(3, CurbColor());
     const SDL_Color pen4 = Sr2Pen(4, {136, 85, 0, 255});
     const SDL_Color centre = Sr2Pen(10, {240, 240, 240, 255});
-    const SDL_Color finish = Sr2Pen(0xc, kCurbGray);
-    const SDL_Color grass = Sr2Pen(0xe, kGrassA);
+    const SDL_Color finish = Sr2Pen(0xc, CurbColor());
+    const SDL_Color grass = Sr2Pen(0xe, GrassColor());
     const SDL_Color red = Sr2Pen(0xf, {204, 34, 34, 255});
     const SDL_Color brown = Sr2Pen(0x11, {136, 85, 0, 255});
 
@@ -2405,7 +2684,69 @@ void Racing::DrawSr2Needle(SDL_Renderer* renderer, int type, int gaugeValue) {
     SDL_RenderDrawLine(renderer, n.x0, 100 + n.y0, n.x1, 100 + n.y1);
 }
 
+// From the tip to the tail, about (centreX, 0x2A) of the dash.
+void Racing::DrawDosNeedle(SDL_Renderer* renderer, int centreX, int value) {
+    if (dosNeedle.size() < 0x20C) return;
+    const int v = std::clamp(value, 0, 0x82);
+    auto at = [&](int base, int k) { return static_cast<int>(static_cast<int8_t>(dosNeedle[base + 2 * v + k])); };
+    const SrLibColor c = DOS_PALETTE[11];
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+    SDL_RenderDrawLine(renderer, at(0, 0) + centreX, 100 + 0x2A - at(0, 1),
+                       at(0x106, 0) + centreX, 100 + 0x2A - at(0x106, 1));
+}
+
+// SR2 DOS speedo_points 1a21:015c, tach_points 1a21:038e: a line from the inner radius to the tip, by the game's
+// integer sine (DS:1504, 0..255 for 0..90 degrees). Pen 3.
+void Racing::DrawDosSr2Needle(SDL_Renderer* renderer, bool tach) {
+    if (dosSr2Dials.size() < 0x30 || dosSr2Sin.size() < 91) return;
+    const int t = sr2DashboardVariant;
+    auto ds = [&](int off) {
+        const size_t i = static_cast<size_t>(off - 0x1C0A + 2 * t);
+        return static_cast<int>(static_cast<int16_t>(dosSr2Dials[i] | (dosSr2Dials[i + 1] << 8)));
+    };
+    auto sin256 = [&](int deg) {
+        if (deg <= -360) deg += 360;
+        if (deg >= 360) deg -= 360;
+        bool neg = deg < 0;
+        if (neg) deg = -deg;
+        if (deg >= 270) { deg = 360 - deg; neg = !neg; }
+        else if (deg >= 180) { deg -= 180; neg = !neg; }
+        else if (deg >= 90) deg = 180 - deg;
+        const int r = dosSr2Sin[static_cast<size_t>(deg)];
+        return neg ? -r : r;
+    };
+    auto qmul = [](int s, int r) { const int m = s * r; return m < 0 ? -(-m >> 8) : m >> 8; };
+    int cx = 0, cy = 0, a = 0, rin = 0, rtip = 0;
+    if (tach) {
+        const int rpm = std::clamp<int>(sim.Player().rpm, 0, 0x1644);
+        cx = ds(0x1C0A), cy = 100 + ds(0x1C10), rin = ds(0x1C1C), rtip = ds(0x1C16);
+        a = (3000 - rpm) * 9 / 200 + 0x5A;
+    } else {
+        const int v = std::clamp<int>(sim.Player().speed, 0, 0x82);
+        cx = ds(0x1C22), cy = 100 + ds(0x1C28), rin = ds(0x1C34), rtip = ds(0x1C2E);
+        if (t == 0) {
+            const SrLibColor c = DOS_PALETTE[3];
+            SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+            SDL_RenderDrawLine(renderer, (v - 0x3C) * 6 / 10 + cx, cy - 8, (v - 0x3C) * 2 / 10 + cx, cy);
+            return;
+        }
+        a = t == 2 ? (0x69 - v) * 2 : (0x46 - v) * 0x5A / 0x23 + 0x5A;
+    }
+    const SrLibColor c = DOS_PALETTE[3];
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+    SDL_RenderDrawLine(renderer, qmul(sin256(a + 0x5A), rin) + cx, cy - qmul(sin256(a), rin),
+                       qmul(sin256(a + 0x5A), rtip) + cx, cy - qmul(sin256(a), rtip));
+}
+
 void Racing::DrawTachometerNeedleToRenderer(SDL_Renderer* renderer) {
+    if (SrLibDosSr1()) {
+        DrawDosNeedle(renderer, 0x91, sim.Player().rpm / 0x2B);
+        return;
+    }
+    if (SrLibDosSr2()) {
+        DrawDosSr2Needle(renderer, true);
+        return;
+    }
     if (state.GetAssets().GetGame() == SrGame::SR2) {
         DrawSr2Needle(renderer, 1, sim.Player().rpm / 43);
         return;
@@ -2416,6 +2757,14 @@ void Racing::DrawTachometerNeedleToRenderer(SDL_Renderer* renderer) {
 }
 
 void Racing::DrawSpeedometerNeedleToRenderer(SDL_Renderer* renderer) {
+    if (SrLibDosSr1()) {
+        DrawDosNeedle(renderer, 0xC4, sim.Player().speed);
+        return;
+    }
+    if (SrLibDosSr2()) {
+        DrawDosSr2Needle(renderer, false);
+        return;
+    }
     if (state.GetAssets().GetGame() == SrGame::SR2) {
         DrawSr2Needle(renderer, 0, sim.Player().speed);
         return;

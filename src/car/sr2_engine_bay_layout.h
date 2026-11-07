@@ -49,3 +49,21 @@ int Sr2ManifoldAsset(int manifoldClass);
 int Sr2CarbAsset(int carbClass);
 // Height of the 8x6 screw sprite crop for a screw state (0 seated .. 3).
 int Sr2ScrewCropHeight(int state);
+
+// DOS Street Rod 2: parts bottom-aligned in a 184x181 bay shown at (0x20, 4). One bolt for the engine, two for the
+// manifold, one per carburettor. Screen coordinates.
+constexpr SDL_Rect kSr2DosBayClip = {0x20, 4, 184, 181};
+
+struct Sr2DosBayPart {
+    int pic = 0;             // LIB2 id, 0 = none
+    SDL_Point at = {0, 0};   // top-left
+};
+
+struct Sr2DosBayLayout {
+    Sr2DosBayPart engine, manifold, carbs[3];
+    // Bolt bottoms in bay coordinates: engine, manifold left / right, carburettors 0..2.
+    SDL_Point bolts[6];
+    SDL_Point connector;     // the plug's anchor
+};
+
+Sr2DosBayLayout ComputeSr2DosBayLayout(int engineClass, int manifoldClass, int carbClass, int carbCount);

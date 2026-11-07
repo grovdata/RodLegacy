@@ -35,6 +35,18 @@ constexpr int kSr2CarCropY = 180;
 // The game blits the two halves of asset 151 onto the background at these x positions (table at 0x263ffc), y 128.
 constexpr int kSr2HoseX[2] = {56, 176};
 constexpr int kSr2HoseY = 128;
+
+// DOS Street Rod 2: four strips patched onto the background; strips 1 and 2 are the hoses of pumps 1 and 2.
+constexpr int kDosHoseX[4] = {8, 56, 176, 224};
+constexpr int kDosHoseW[4] = {8, 8, 16, 8};
+constexpr int kDosHoseSrcX[4] = {0, 8, 24, 40};
+constexpr int kDosHoseY = 0x7B;
+constexpr int kDosHoseH = 0x3A;
+
+SDL_Rect HoseRect(int pump) {
+    if (SrLibDosSr2()) return {kDosHoseX[pump + 1], kDosHoseY, kDosHoseW[pump + 1], kDosHoseH};
+    return {kSr2HoseX[pump], kSr2HoseY, 16, 60};
+}
 }
 
 GasStation::GasStation()
@@ -91,8 +103,11 @@ GasStation::GasStation()
                 ShowPumpMessage(GameText::Msg(GameText::TAKE_A_PUMP));
             };
         }
-        GetZone("pump").onClick = [sr2Pump] { sr2Pump(0, SR2_PREMIUM_PER_TICK); };
-        GetZone("pump_regular").onClick = [sr2Pump] { sr2Pump(1, SR2_REGULAR_PER_TICK); };
+        const bool dos = state.GetAssets().IsDos();
+        const int premium = dos ? SR2_DOS_PREMIUM_PER_TICK : SR2_PREMIUM_PER_TICK;
+        const int regular = dos ? SR2_DOS_REGULAR_PER_TICK : SR2_REGULAR_PER_TICK;
+        GetZone("pump").onClick = [sr2Pump, premium] { sr2Pump(0, premium); };
+        GetZone("pump_regular").onClick = [sr2Pump, regular] { sr2Pump(1, regular); };
         GetZone("back_to_garage").onClick = [this] {
             if (!CanInteract() || !carBitmap || animatingCar) return;
             if (sceneState != GAS_STATION_IDLE) return;
@@ -162,8 +177,9 @@ GasStation::GasStation()
     }
 
     carx = -GAME_WIDTH;
-    cary = SrLibQueryGetCarRoofYOffset(SCENE_GAS_STATION, state.GetCurrentCar()->GetModel().height,
-                                        state.GetAssets().GetGame());
+    if (Car* car = state.GetCurrentCar()) {
+        cary = SrLibQueryGetCarRoofYOffset(SCENE_GAS_STATION, car->GetModel().height, state.GetAssets().GetGame());
+    }
 
     auto attendantLine = std::make_unique<Bubble>(
         GameText::Msg(GameText::PUMP_FULL_SERVICE), BUBBLE_LEFT, true);
@@ -187,42 +203,82 @@ void GasStation::Init(bool initialDebugMode) {
     SetAudioManager(state.GetAssets().GetAudioManager());
 
     if (IsSr2()) {
-        // The jockey is seven 32x32 frames; frame 0 is already painted into the background at this spot.
-        Bitmap* sheet = state.GetAssets().GetBitmapAsset(
-            {LibAssetSpritesheet, SrLibFileAmigaLibP, SR2_GAS_STATION_ATTENDANT_ANIMATION, SrGame::SR2});
-        attendantAnim = std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{160, 108, 32, 32});
-        attendantAnim->SetAnimationFrames(32, 32, 7, 1);
-        attendantAnim->SetSpeed(0.2f);   // seven frames, 10 ticks of 1/50 s each (FUN_0025bfb8)
+        // The attendant is seven 32x32 frames; frame 0 is already painted into the background at this spot.
+        // DOS: six 24x20 cells, 16 ticks of 72.8 Hz each.
+        Bitmap* sheet = SrLibDosSr2() ? state.GetAssets().GetDosLib2Sprite(150)
+                                 : state.GetAssets().GetBitmapAsset({LibAssetSpritesheet, SrLibFileAmigaLibP,
+                                                                     SR2_GAS_STATION_ATTENDANT_ANIMATION, SrGame::SR2});
+        attendantAnim = SrLibDosSr2() ? std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{0xC0, 0x59, 24, 20})
+                                 : std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{160, 108, 32, 32});
+        if (SrLibDosSr2()) {
+            attendantAnim->SetAnimationFrames(24, 20, 6, 1);
+            attendantAnim->SetSpeed(16.0f / 72.8f);
+        } else {
+            attendantAnim->SetAnimationFrames(32, 32, 7, 1);
+            attendantAnim->SetSpeed(0.2f);   // seven frames, 10 ticks of 1/50 s each (FUN_0025bfb8)
+        }
         attendantAnim->SetLoop(false);
         attendantAnim->SetVisible(true);
 
         // The pump hoses and nozzle holders are not in the background art; the game patches them on (the strip's
         // black is empty space, so the surface is blended), and the mask below is cut from the result.
-        Bitmap* hoses = state.GetAssets().GetBitmapAsset(
-            {LibAssetRegular, SrLibFileAmigaLibP, SR2_GAS_STATION_PUMP_HOSES, SrGame::SR2});
+        Bitmap* hoses = SrLibDosSr2() ? state.GetAssets().GetDosLib2Sprite(0)
+                                 : state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP,
+                                                                     SR2_GAS_STATION_PUMP_HOSES, SrGame::SR2});
         SDL_Surface* hoseSurface = hoses->GetSurface();
         SDL_Surface* bgSurface = background->GetSurface();
         auto copyStrip = [&](int pump) {
-            SDL_Rect r = {kSr2HoseX[pump], kSr2HoseY, 16, 60};
-            SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, 16, 60, 32, bgSurface->format->format);
+            SDL_Rect r = HoseRect(pump);
+            SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, r.w, r.h, 32, bgSurface->format->format);
             SDL_SetSurfaceBlendMode(bgSurface, SDL_BLENDMODE_NONE);
             SDL_BlitSurface(bgSurface, &r, s, nullptr);
             SDL_SetSurfaceBlendMode(bgSurface, SDL_BLENDMODE_BLEND);
             return s;
         };
         for (int pump = 0; pump < 2; ++pump) nozzleStrip[pump][1].reset(copyStrip(pump));
-        for (int half = 0; half < 2; ++half) {
-            SDL_Rect src = {half * 16, 0, 16, 60};
-            SDL_Rect dst = {kSr2HoseX[half], kSr2HoseY, 16, 60};
-            SDL_BlitSurface(hoseSurface, &src, bgSurface, &dst);
+        if (SrLibDosSr2()) {
+            for (int k = 0; k < 4; ++k) {
+                SDL_Rect src = {kDosHoseSrcX[k], 0, kDosHoseW[k], kDosHoseH};
+                SDL_Rect dst = {kDosHoseX[k], kDosHoseY, kDosHoseW[k], kDosHoseH};
+                SDL_BlitSurface(hoseSurface, &src, bgSurface, &dst);
+            }
+        } else {
+            for (int half = 0; half < 2; ++half) {
+                SDL_Rect src = {half * 16, 0, 16, 60};
+                SDL_Rect dst = {kSr2HoseX[half], kSr2HoseY, 16, 60};
+                SDL_BlitSurface(hoseSurface, &src, bgSurface, &dst);
+            }
         }
         for (int pump = 0; pump < 2; ++pump) nozzleStrip[pump][0].reset(copyStrip(pump));
         background->UpdateFromSurface();
 
-        sr2PumpMask = state.GetAssets().GetBitmapAsset(
-            {LibAssetMask, SrLibFileAmigaLibP, SR2_GAS_STATION_PUMP_MASK, SrGame::SR2});
+        if (!SrLibDosSr2()) {
+            sr2PumpMask = state.GetAssets().GetBitmapAsset(
+                {LibAssetMask, SrLibFileAmigaLibP, SR2_GAS_STATION_PUMP_MASK, SrGame::SR2});
+        }
         RebuildSr2Overlays();
 
+        hud->SetVisible(true);
+        initStartTime = GameTicks();
+        return;
+    }
+
+    if (SrLibDosSr1()) {
+        // The pump post over the car, with and without the nozzle, and the attendant standing.
+        dosPumpOn = state.GetAssets().GetDosLib2Masked(224, 226);
+        dosPumpOff = state.GetAssets().GetDosLib2Masked(97, 98);
+        dosAttendant = state.GetAssets().GetDosLib2Sprite(233);
+        // The mask picture covers the car only within x 0-79 and x 88-135 of the last 15 rows.
+        const std::vector<bool> front = state.GetAssets().GetDosLib2MaskFront(96);
+        maskedBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, 320, 80, 32, SDL_PIXELFORMAT_RGBA8888));
+        background->CreateMask(
+            [&](int x, int y) {
+                const bool inRect = x < 80 || (x >= 88 && x < 136 && y >= 65);
+                return inRect && front.size() == 320 * 80 && front[y * 320 + x];
+            },
+            maskedBackground.get(), {0, 90, 320, 80});
+        maskedBackgroundTexture.reset(SDL_CreateTextureFromSurface(renderer, maskedBackground.get()));
+        SDL_SetTextureBlendMode(maskedBackgroundTexture.get(), SDL_BLENDMODE_BLEND);
         hud->SetVisible(true);
         initStartTime = GameTicks();
         return;
@@ -284,7 +340,7 @@ void GasStation::Init(bool initialDebugMode) {
 
 
 SDL_Point GasStation::GetCarIdlePosition() {
-    int x = SrLibQueryGetCarIdleX(SCENE_GAS_STATION);
+    int x = SrLibQueryGetCarIdleX(SCENE_GAS_STATION, state.GetCurrentCar()->GetModel().width);
     int y = SrLibQueryGetCarRoofYOffset(SCENE_GAS_STATION, state.GetCurrentCar()->GetModel().height,
                                         state.GetAssets().GetGame());
     return {x, y};
@@ -327,7 +383,14 @@ void GasStation::DrawScene() {
     }
 
     if (carBitmap != nullptr) {
+        // DOS shows the open filler the whole visit; the nozzle covers it while pumping.
+        if (SrLibDosSr1()) carBitmap->SetGasCapRemoved(true);
         carBitmap->Draw();
+    }
+
+    // DOS: after full service the attendant stands while the car drives off.
+    if (dosAttendant && pricePerTick > 1 && hasPumpedAnyFuel && sceneState == GAS_STATION_IDLE) {
+        dosAttendant->DrawWithRects({96, 0, 48, 64}, {200, 81, 48, 64});
     }
 
     DrawTwinkle(deltaTime);
@@ -343,12 +406,28 @@ void GasStation::DrawScene() {
 void GasStation::DrawMaskAfterCar() {
     // Street Rod 2 has only the pump mask; the handle, road edge and pump lights below are Street Rod's.
     if (IsSr2()) {
-        SDL_Rect rect = kSr2PumpMaskRect;
-        SDL_RenderCopy(renderer, roadMaskTexture.get(), NULL, &roadMaskSrcRect);
-        SDL_RenderCopy(renderer, maskedBackgroundTexture.get(), NULL, &rect);
+        if (SrLibDosSr2()) {
+            const SDL_Rect all = {0, 0, GAME_WIDTH, 190};
+            SDL_RenderCopy(renderer, maskedBackgroundTexture.get(), NULL, &all);
+        } else {
+            SDL_Rect rect = kSr2PumpMaskRect;
+            SDL_RenderCopy(renderer, roadMaskTexture.get(), NULL, &roadMaskSrcRect);
+            SDL_RenderCopy(renderer, maskedBackgroundTexture.get(), NULL, &rect);
+        }
         CarScene::DrawMaskAfterCar();
         if (pumpFilling && pumpFilling->IsVisible()) pumpFilling->Draw();
-        if (sceneState == GAS_STATION_PUMPING && activePump >= 0) {
+        // DOS: six LED pixels show the counter's low bits, lit in colour 4, unlit 5.
+        if (SrLibDosSr2() && activePump >= 0 && hasPumpedAnyFuel) {
+            static constexpr int kLedX[6] = {44, 42, 40, 44, 42, 40}, kLedY[6] = {134, 134, 134, 139, 139, 139};
+            static constexpr int kLedBit[6] = {0, 2, 4, 1, 3, 5};
+            const Palette pal = DosPaletteFromRegisters(DOS_SR2_SCREEN_REGS);
+            for (int i = 0; i < 6; i++) {
+                const SrLibColor& c = pal[(pumpDisplayCounter >> kLedBit[i]) & 1 ? 4 : 5];
+                SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+                SDL_RenderDrawPoint(renderer, kLedX[i] + (activePump == 1 ? 0x9B : 0), kLedY[i]);
+            }
+        }
+        if (sceneState == GAS_STATION_PUMPING && activePump >= 0 && !SrLibDosSr2()) {
             const int dx = activePump * 162;
             for (auto [x, lit] : {std::pair{51, pumpDisplayFastLit}, std::pair{48, pumpDisplaySlowLit}}) {
                 const Uint8 v = lit ? 153 : 0;
@@ -356,6 +435,25 @@ void GasStation::DrawMaskAfterCar() {
                 SDL_SetRenderDrawColor(renderer, v, v, v, 255);
                 SDL_RenderFillRect(renderer, &dot);
             }
+        }
+        return;
+    }
+    if (SrLibDosSr1()) {
+        const SDL_Rect fg = {0, 90, 320, 80};
+        SDL_RenderCopy(renderer, maskedBackgroundTexture.get(), NULL, &fg);
+        CarScene::DrawMaskAfterCar();
+        if (pumpFilling && pumpFilling->IsVisible()) pumpFilling->Draw();
+        // With the rag in hand its spot shows empty.
+        if (GetPointerType() == SrLibAmigaSpriteAssetMousePointerRag) {
+            if (Bitmap* empty = state.GetAssets().GetDosLib2Sprite(139)) {
+                empty->SetPosition(0x50, 0xAA);
+                empty->Draw();
+            }
+        }
+        Bitmap* pump = sceneState == GAS_STATION_IDLE ? dosPumpOn : dosPumpOff;
+        if (pump) {
+            pump->SetPosition(0x40, 0x64);
+            pump->Draw();
         }
         return;
     }
@@ -421,6 +519,39 @@ void GasStation::UpdateCarAnimation(double deltaTime) {
 
     SDL_Rect frontWindowRect = {metadata.offsets.offsetXRearTire + clickBoxes.clickBoxFrontWindow.x, cary + clickBoxes.clickBoxFrontWindow.y, clickBoxes.clickBoxFrontWindow.width, clickBoxes.clickBoxFrontWindow.height};
     SetZoneRect("car_window_front", frontWindowRect);
+
+    if (SrLibDosSr1()) UpdateDosZones();
+}
+
+// DOS hot spots by state, the car's from its HOT_DATA points.
+void GasStation::UpdateDosZones() {
+    const CarClickBoxes_t boxes = state.carData.GetCarMetadata(state.GetCurrentCar()->GetModel().index).clickBoxes;
+    const int fx = carx + boxes.clickBoxGasCap.x;
+    const int fy = cary + boxes.clickBoxGasCap.y;
+    const SDL_Rect none = {0, 0, 0, 0};
+    SDL_Rect pump = none, cap = none, rag = none, rear = none, front = none, attendant = none;
+    if (GetPointerType() == SrLibAmigaSpriteAssetMousePointerRag && sceneState == GAS_STATION_IDLE) {
+        rag = {0x3E, 0xA5, 0x35, 0x12};
+        attendant = {0xC4, 0x5A, 0x10, 0x0E};
+        front = {carx + boxes.clickBoxFrontWindow.x, cary + boxes.clickBoxFrontWindow.y, 0x16, 0x13};
+        if (boxes.clickBoxRearWindow.x || boxes.clickBoxRearWindow.y) {
+            rear = {carx + boxes.clickBoxRearWindow.x, cary + boxes.clickBoxRearWindow.y, 0x14, 0x13};
+        }
+    } else if (sceneState == GAS_STATION_IDLE) {
+        pump = {0x3F, 0x64, 0x0C, 0x17};
+        rag = {0x54, 0xA8, 0x1F, 0x0F};
+    } else if (sceneState == GAS_STATION_HANDLEOFF) {
+        pump = {0x34, 0x64, 0x10, 0x17};
+        cap = {fx - 1, fy - 1, 0x0A, 9};
+    } else {
+        cap = {fx - 0x0A, fy - 5, 0x12, 0x0C};
+    }
+    SetZoneRect("pump", pump);
+    SetZoneRect("gas_cap", cap);
+    SetZoneRect("rag", rag);
+    SetZoneRect("car_window_rear", rear);
+    SetZoneRect("car_window_front", front);
+    SetZoneRect("attendant", attendant);
 }
 
 void GasStation::UpdatePumping(double deltaTime) {
@@ -446,11 +577,23 @@ void GasStation::UpdatePumping(double deltaTime) {
     switch (sceneState) {
         case GAS_STATION_IDLE:
         case GAS_STATION_HANDLEOFF: {
-            if (hasPumpedAnyFuel) return;  // already got gas this visit; auto-exit takes it from here
+            // DOS Street Rod 2 still sends the attendant once you have bought gas: you leave, $10 for a nozzle
+            // in your hand.
+            const bool dosAttendantAfterGas = hasPumpedAnyFuel && IsSr2() && state.GetAssets().IsDos();
+            if (hasPumpedAnyFuel && !dosAttendantAfterGas) return;  // auto-exit takes it from here
             idleTimer += deltaTime;
             if (idleTimer < (IsSr2() ? SR2_IDLE_TIMEOUT_SEC : IDLE_TIMEOUT_SEC)) return;
             idleTimer = 0;
+            if (dosAttendantAfterGas) {
+                if (sceneState == GAS_STATION_HANDLEOFF) state.SetBankroll(state.GetBankroll() - std::min(10, state.GetBankroll()));
+                if (attendantBubble) attendantBubble->SetVisible(true);
+                TriggerCarExit();
+                return;
+            }
             if (!IsSr2()) pricePerTick *= 2;   // the SR2 pump charges a flat dollar a tick
+            if (IsSr2() && state.GetAssets().IsDos()) {
+                sr2PerTick = activePump == 1 ? SR2_DOS_ATTENDANT_REGULAR_PER_TICK : SR2_DOS_ATTENDANT_PREMIUM_PER_TICK;
+            }
             sceneState = GAS_STATION_PUMPING;
             StartPumpDisplay();
             carBitmap->SetGasCapRemoved(true);
@@ -510,6 +653,22 @@ void GasStation::UpdatePumping(double deltaTime) {
 
 // Cuts the pump mask and the crop strip from the current background.
 void GasStation::RebuildSr2Overlays() {
+    if (SrLibDosSr2()) {
+        // DOS draws the car only between the pumps, then the hose strips; its bottom 5 rows stay behind.
+        maskedBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, GAME_WIDTH, 190, 32, SDL_PIXELFORMAT_RGBA8888));
+        auto front = [](int x, int y) {
+            if ((x >= 16 && x < 56) || (x >= 192 && x < 224) || y >= 0xB9 - 4) return true;
+            if (y < kDosHoseY || y >= kDosHoseY + kDosHoseH) return false;
+            for (int k = 0; k < 4; k++) {
+                if (x >= kDosHoseX[k] && x < kDosHoseX[k] + kDosHoseW[k]) return true;
+            }
+            return false;
+        };
+        background->CreateMask(front, maskedBackground.get(), {0, 0, GAME_WIDTH, 190});
+        maskedBackgroundTexture.reset(SDL_CreateTextureFromSurface(renderer, maskedBackground.get()));
+        SDL_SetTextureBlendMode(maskedBackgroundTexture.get(), SDL_BLENDMODE_BLEND);
+        return;
+    }
     const SDL_Rect rect = kSr2PumpMaskRect;
     maskedBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, rect.w, rect.h, 32, SDL_PIXELFORMAT_RGBA8888));
     background->CreateMask(sr2PumpMask->GetSurface(), maskedBackground.get(), rect);
@@ -530,7 +689,7 @@ void GasStation::SetNozzleOut(int pump, bool out) {
     nozzleOut[pump] = out;
     SDL_Surface* strip = nozzleStrip[pump][out ? 1 : 0].get();
     SDL_Surface* bgSurface = background->GetSurface();
-    SDL_Rect dst = {kSr2HoseX[pump], kSr2HoseY, 16, 60};
+    SDL_Rect dst = HoseRect(pump);
     SDL_SetSurfaceBlendMode(strip, SDL_BLENDMODE_NONE);
     SDL_BlitSurface(strip, nullptr, bgSurface, &dst);
     SDL_SetSurfaceBlendMode(strip, SDL_BLENDMODE_BLEND);
@@ -720,15 +879,22 @@ CarBitmap* GasStation::GetOrCreateCurrentCarBitmap() {
     if (!currentCarBitmap && cur) {
         currentCarBitmap = std::make_unique<CarBitmap>(cur, nullptr, cur->GetColor());
         carBitmap = currentCarBitmap.get();
-        if (carBitmap) carBitmap->SetShadowVisible(false);
+        if (carBitmap) {
+            // SR1 DOS: car_draw(4, ..., shadow 1), its own shadow picture.
+            carBitmap->SetShadowVisible(SrLibDosSr1());
+            carBitmap->UseDosShadow();
+        }
 
         // Palette-matched to this car; refreshed per visit since Init() only runs once.
         const SrGame game = IsSr2() ? SrGame::SR2 : SrGame::SR1;
         byte_vector& libFile = state.GetAssets().GetLibPData(game);
         std::vector<uint16_t> carPalette = GetStandardCarColor(cur->GetColor());
-        pumpFilling = state.GetAssets().GetBitmapAssetWithPalette(
-            libFile, {LibAssetRegular, SrLibFileAmigaLibP, IsSr2() ? SR2_GUS_GAS_PUMP_FILLING : GUS_GAS_PUMP_FILLING,
-                      game}, carPalette);
+        // DOS: the nozzle in the filler, over the 24x12 around the filler point.
+        pumpFilling = SrLibDos()
+            ? state.GetAssets().GetDosLib2Sprite(SrLibDosSr1() ? 137 : 110)
+            : state.GetAssets().GetBitmapAssetWithPalette(
+                  libFile, {LibAssetRegular, SrLibFileAmigaLibP,
+                            IsSr2() ? SR2_GUS_GAS_PUMP_FILLING : GUS_GAS_PUMP_FILLING, game}, carPalette);
         pumpFilling->SetDimensions(24, 12);
         pumpFilling->SetVisible(false);
     }

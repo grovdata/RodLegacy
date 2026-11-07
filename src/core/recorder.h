@@ -11,6 +11,8 @@ void Toggle(SDL_Renderer* renderer);
 // Call before present: captures the frame, then draws the notice so it stays out of the video.
 void Frame(SDL_Renderer* renderer);
 void Stop();
+// Size of what is being drawn to: the render target, or the window.
+void CaptureSize(SDL_Renderer* renderer, int* w, int* h);
 // A line of text in the top left for a couple of seconds, drawn by Frame.
 void ShowNotice(const std::string& text);
 

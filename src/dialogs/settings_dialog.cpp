@@ -128,7 +128,7 @@ std::unique_ptr<ListDialog> MakeSettingsDialog(SFont_Font* font,
     cfg.font = font;
     cfg.texts = {
         DialogTextConfig{SDL_Rect{bounds.x + 3, bounds.y + 4, bounds.w - 6, 10},
-                         "Settings", {0x00, 0x00, 0x00, 0xFF}, true},
+                         "Settings", {0xFF, 0xFF, 0xFF, 0xFF}, true},
     };
     cfg.lines = {{bounds.x + 4, listBox.y - 2, bounds.w - 8, 1}};
 

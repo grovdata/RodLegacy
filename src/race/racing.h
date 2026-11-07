@@ -10,6 +10,7 @@
 #include <SDL.h>
 
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -213,6 +214,49 @@ private:
 
     void PutPixel(SDL_Surface* s, int x, int y, SDL_Color c);
     void DrawGaugeNeedle(SDL_Renderer* renderer, int originX, int originY, int gaugeValue);
+    // Street Rod DOS needle tips then tails, {i8 x, i8 y} per value 0..130.
+    std::vector<uint8_t> dosNeedle;
+    void DrawDosNeedle(SDL_Renderer* renderer, int centreX, int value);
+    // Street Rod 2 DOS dial centres and radii per dash type, DS:1C0A..1C39.
+    std::vector<uint8_t> dosSr2Dials;
+    std::vector<uint8_t> dosSr2Sin;
+    void DrawDosSr2Needle(SDL_Renderer* renderer, bool tach);
+
+    // DOS road-side art (racing_dos.cpp): line shapes [type][size].
+    std::vector<std::vector<std::vector<DosShapeLine>>> dosShapes;
+    int dosSignSheet = 258;   // LIB2 sheet of the town signs: County Line in a race, the destination on a cruise
+    void LoadDosShapes();
+    void DosSpan(int x0, int x1, int y, int colour, const SDL_Rect& clip);
+    // Into the locked race surface, where SDL_BlitSurface refuses: see-through pixels are skipped.
+    void DosBlit(Bitmap* pic, SDL_Rect src, int dstX, int dstY);
+    void DrawDosShape(int type, int x, int y, int size, int side, const SDL_Rect& clip);
+    void DrawDosScenery(int type, int x, int y, int depth, int side, const SDL_Rect& clip);
+    void DrawDosSignPicture(int sheet, int x, int y, int depth, int align, const SDL_Rect& clip);
+    void DrawDosBanner(int xl, int xr, int ytop, int ybot, int depth, int posts, uint16_t flags, bool city,
+                       const SDL_Rect& clip);
+    void DrawDosMirrorRow(int k, int xl, int xr, int xol, int xor_, int y, int archY, uint16_t L, uint16_t R,
+                          uint16_t C);
+    void DrawDosRoadsideRow(int k);
+
+    // DOS opponent and police pictures by view state.
+    std::unique_ptr<Bitmap> dosOpp[13];
+    std::unique_ptr<Bitmap> dosCop[13];
+    int dosOppClass = 2;
+    // sr1Lib: a Street Rod car in Street Rod 2's DOS version; only the opponent, its police stay Street Rod 2's.
+    void LoadDosOpponentSprites(bool sr1Lib = false);
+    void LoadDosSr2OpponentSprites();
+    // DOS Street Rod 2's road side and its LIB3 pictures, cached by id.
+    void DrawDosSr2RoadsideRow(int k);
+    struct DosMirrorRow {
+        int seg, y, top, xl, xr, xol, xor_, xfr;
+    };
+    void DrawDosSr2MirrorRow(int k, const DosMirrorRow& m, uint16_t L, uint16_t R, uint16_t C);
+    void DrawDosBushGroup(int x, int y, int depth, int side, const SDL_Rect& clip);
+    int DosSr2Mode() const;
+    Bitmap* DosSr2Picture(int id);
+    std::map<int, std::unique_ptr<Bitmap>> dosSr2Pictures;
+    bool DosSr2Opponents() const;
+    void RenderDosSky();
     void LoadSpriteBitmaps();
     void DrawTownWalls(int lastVisible);
     void DrawRearviewMirror();
@@ -226,7 +270,7 @@ private:
     void DrawSideMirror();
     std::unique_ptr<Bitmap> LoadOpponentSprite(uint16_t spriteId);
     void LoadOpponentCarSprites();
-    void BuildSr1TiltFrames();
+    void BuildSr1TiltFrames(bool fromDos = false);
     void LoadSr2OpponentSprites();
     void InitializeRaceSimulation();
     srrace::CarSetup BuildCarSetupFromCar(const Car* car, bool isPlayer) const;
@@ -241,6 +285,7 @@ private:
     void DrawMulhollandRail(int r);
     // Segment of the farthest drop start in view; the rail's posts alternate from it. Kept across frames.
     int railPhaseSeg = 0;
+    int hillClipY = INT_MAX;   // Hill occlusion: scenery pixels below this row are behind a nearer crest
     int railPhaseRow = 0;   // the forward row railPhaseSeg was taken from, A4+0x2332
     int BuildRowTableAndGetLastVisible();
     void UpdateRenderView();
@@ -270,7 +315,10 @@ private:
     SDL_Color aqueductConcrete = {153, 153, 153, 255};
     void DrawAqueductMirror();
     void DrawAqueductOpponent(int viewState);
-    void DrawAqueductShape(const srrace::AqueductObstacle& o, const SDL_Rect& clip);
+    void DrawAqueductShape(const srrace::AqueductObstacle& o, const SDL_Rect& clip, bool mirror = false);
+    // DOS Street Rod 2's Aqueduct shapes [set][group][variant].
+    std::vector<std::vector<std::vector<std::vector<DosShapeLine>>>> dosAqShapes;
+    SDL_Color DosAqueductStarPen(int amigaColor, bool mirror) const;
     void DrawAqueductLine(const srrace::AqueductLine& line, SDL_Color c, const SDL_Rect& clip);
     srrace::AqueductBank DrawAqueductPass(const srrace::AqueductRow* rows, int objectRows, const uint16_t* flags,
                                           int flagBase, const SDL_Rect& clip, bool hitTest);

@@ -8,6 +8,7 @@
 #include "core/utils.h"
 
 #include <random>
+#include "dialogs/dos_ui.h"
 
 int Garage::CarSaleValue(const CarPtr& car) {
     return state.GetCarValue(car.get());
@@ -35,11 +36,12 @@ void Garage::StartSellCar(const CarPtr& car) {
     DialogConfig cfg;
     cfg.bounds = dialogRect;
     cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    cfg.dosScheme = dosui::kWhite;
     cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     cfg.contentAreas = std::vector<SDL_Rect>{dialogRect};
     cfg.font = state.GetAssets().GetMainFont();
     cfg.texts = std::vector<DialogTextConfig>{
-        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, car->GetModel().name, {0x00, 0x00, 0x00, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, car->GetModel().name, {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
     cfg.buttons = std::vector<ButtonConfig>{
         {offerRect, "Offer", nullptr, true, 0},
@@ -89,12 +91,13 @@ void Garage::SellSparePart(int row) {
     DialogConfig cfg;
     cfg.bounds = dialogRect;
     cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    cfg.dosScheme = dosui::kWhite;
     cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     cfg.contentAreas = std::vector<SDL_Rect>{dialogRect};
     cfg.font = state.GetAssets().GetMainFont();
     cfg.texts = std::vector<DialogTextConfig>{
-        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, spare.label, {0x00, 0x00, 0x00, 0xFF}, true},
-        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, title, {0x00, 0x00, 0x00, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, spare.label, {0xFF, 0xFF, 0xFF, 0xFF}, true},
+        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, title, {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
     cfg.buttons = std::vector<ButtonConfig>{
         {yeahRect, "Yeah", nullptr, true, 0},
@@ -133,13 +136,14 @@ void Garage::ShowCounterOfferDialog(int amount) {
     DialogConfig cfg;
     cfg.bounds = dialogRect;
     cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    cfg.dosScheme = dosui::kWhite;
     cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     cfg.contentAreas = std::vector<SDL_Rect>{dialogRect};
     cfg.font = state.GetAssets().GetMainFont();
     cfg.texts = std::vector<DialogTextConfig>{
-        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, haggleCar->GetModel().name, {0x00, 0x00, 0x00, 0xFF}, true},
+        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, haggleCar->GetModel().name, {0xFF, 0xFF, 0xFF, 0xFF}, true},
         DialogTextConfig{SDL_Rect{38, 111, 248, 10}, GameText::Msg(GameText::HAGGLE_COUNTER, amount),
-                         {0x00, 0x00, 0x00, 0xFF}, true}
+                         {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
     cfg.buttons = std::vector<ButtonConfig>{
         {yeahRect, "Yeah", nullptr, true, 0},

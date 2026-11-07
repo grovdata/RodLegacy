@@ -283,6 +283,10 @@ struct AqueductObstacle {
     int y = 0;
     int shape = 0;
     int phase = 0;
+    // Before the bank turned it, and the turn: DOS draws a steep roll by turning each span itself.
+    int levelX = 0;
+    int levelY = 0;
+    AqueductBank bank{};
 };
 
 // Collects one row pass's obstacle sprites.

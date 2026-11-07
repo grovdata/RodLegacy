@@ -14,8 +14,10 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include "dialogs/dos_ui.h"
 
 extern Mouse mouse;
+static constexpr float kPi = 3.14159265358979323846f;
 
 // Racing paints the door mirror into the road surface, so make the glass transparent.
 // Bitmap y is screen y - 100.
@@ -67,9 +69,32 @@ void Driving::Init(bool debugMode) {
 
     Bitmap* dashboard = dynamic_cast<Bitmap*>(GetDrawable("dashboard"));
 
+    if (SrLibDosSr2()) {
+        dosCockpit = true;
+        const AssetManager& assets = state.GetAssets();
+        dosKnobXY = assets.ReadDosExe(AssetManager::kDosSr2Dgroup, 0x1C50, 98);
+        dosShifter = assets.ReadDosExe(AssetManager::kDosSr2Dgroup, 0x1CD0, 30);
+        dosSr2Pics = assets.ReadDosExe(AssetManager::kDosSr2Dgroup, 0x78C8, 2 * (3 + 9 + 18));
+        SetState(DRIVING_STATE_NORMAL);
+        LoadTrackData();
+        if (racing) racing->SetDebugFeaturesEnabled(debugMode);
+        return;
+    }
+
     if (state.GetAssets().GetGame() == SrGame::SR2) {
         LoadSr2Cockpit();
         LoadShifter();
+        SetState(DRIVING_STATE_NORMAL);
+        LoadTrackData();
+        if (racing) racing->SetDebugFeaturesEnabled(debugMode);
+        return;
+    }
+
+    if (SrLibDosSr1()) {
+        dosCockpit = true;
+        const AssetManager& assets = state.GetAssets();
+        dosKnobXY = assets.ReadDosExe(AssetManager::kDosDgroup, 0x031E - 48, 98);
+        dosShifter = assets.ReadDosExe(AssetManager::kDosDgroup, 0x036E, 30);
         SetState(DRIVING_STATE_NORMAL);
         LoadTrackData();
         if (racing) racing->SetDebugFeaturesEnabled(debugMode);
@@ -287,11 +312,16 @@ Driving::~Driving() {
 // Init runs once at game start, so this re-runs per race.
 void Driving::ApplyCarLivery() {
     Car* car = state.GetCurrentCar();
-    if (!car) return;
+    // The DOS cockpit paints its own.
+    if (SrLibDos()) return;
+    // With no car yet, a placeholder until the next drive repaints it.
+    const StandardCarColor color = car ? car->GetColor() : CarColorRed;
+    const int dashboardStyle = car ? car->GetModel().sprites.dashboard : 0;
+    const int bodyStyle = car ? car->GetModel().sprites.bodyStyle : 0;
 
     // The copperlist loads the hood's COLOR06/COLOR07 with shades 2 and 3 of the car's ramp. Palette slot N maps
     // to carPalette[N-1], so they sit at 5 and 6.
-    std::vector<uint16_t> hoodPalette = GetStandardCarColor(car->GetColor());
+    std::vector<uint16_t> hoodPalette = GetStandardCarColor(color);
     if (hoodPalette.size() >= 7) {
         hoodPalette[5] = hoodPalette[2];
         hoodPalette[6] = hoodPalette[3];
@@ -306,7 +336,7 @@ void Driving::ApplyCarLivery() {
         ? state.GetAssets().GetBitmapAssetWithPalette(
               state.GetAssets().GetLibPData(SrGame::SR2),
               {LibAssetRegular, SrLibFileAmigaLibP,
-               kSr2Interiors[std::clamp(car->GetModel().sprites.dashboard, 0, 2)].dashboard, SrGame::SR2},
+               kSr2Interiors[std::clamp(dashboardStyle, 0, 2)].dashboard, SrGame::SR2},
               hoodPalette)
         : state.GetAssets().GetBitmapAssetWithPalette(
               libFile, {LibAssetRegular, SrLibFileAmigaLibP, RACING_INTERIOR_1}, hoodPalette);
@@ -317,7 +347,7 @@ void Driving::ApplyCarLivery() {
 
     if (sr2) {
         // The tall hood belongs to body style 3, the low one to every other car; both end where the dashboard starts.
-        const int hoodId = car->GetModel().sprites.bodyStyle == 3 ? SR2_HOOD_TALL : SR2_HOOD_LOW;
+        const int hoodId = bodyStyle == 3 ? SR2_HOOD_TALL : SR2_HOOD_LOW;
         Bitmap* sr2Hood = state.GetAssets().GetBitmapAssetWithPalette(
             state.GetAssets().GetLibPData(SrGame::SR2),
             {LibAssetRegular, SrLibFileAmigaLibP, hoodId, SrGame::SR2}, hoodPalette);
@@ -442,6 +472,10 @@ void Driving::Start() {
 }
 
 void Driving::SetState(DrivingState state) {
+    if (dosCockpit) {
+        currentState = state;
+        return;
+    }
     if (sr2Wheel[1]) {
         SetSr2State(state);
         return;
@@ -501,6 +535,7 @@ void Driving::OnSceneEnter() {
 
     if (!racing) return;
 
+    raceCar = state.GetCurrentCarPtr();
     // Before the track loads, which builds the race sim off the current car.
     ApplyCarLivery();
     if (sr2Wheel[1]) LoadSr2Cockpit();   // the car may have a different dashboard
@@ -548,6 +583,11 @@ void Driving::OnSceneEnter() {
         LOG_INFO("Driving::OnSceneEnter - cruising to scene %d", static_cast<int>(cruiseTo));
         return;
     }
+
+    // The race's only clock charge, up front, King races too: drag 2 hours, road / Mulholland 3.5, Aqueduct 2.5 (SR1 0x23d9a0, SR2 0x2506d6;
+    // DOS 0x444 / 0x777 / 0x555). A Grudge Night round costs nothing here.
+    state.AdvanceTicks(pendingType == RaceType::Drag ? 600 : pendingType == RaceType::Aqueduct ? 750
+                       : pendingType == RaceType::Grudge ? 0 : 1050);
 
     LOG_INFO("Driving::OnSceneEnter - race starting: type=%s bet=%d pinkSlip=%d",
              pendingType == RaceType::Drag ? "Drag"
@@ -606,6 +646,7 @@ void Driving::ResetShifter() {
     shiftStop = 0;
     shiftCursor = 0;
 
+    if (!shifterHand) return;
     for (int i = 0; i < 3; ++i) {
         shifterPlate[i]->SetVisible(false);
         shifterKnob[i]->SetVisible(false);
@@ -782,8 +823,9 @@ void Driving::DrawScene() {
     }
 
     DrawAll();
+    if (dosCockpit) DrawDosCockpit();
 
-    if (racing) {
+    if (racing && !dosCockpit) {
         if (!isAutomatic) {
             racing->DrawTachometerNeedleToRenderer(renderer);
         }
@@ -796,6 +838,7 @@ void Driving::DrawScene() {
 
     if (isCrashed != lastCrashState) {
         if (isCrashed) {
+            dosCrashStart = SDL_GetTicks();
             SetState(DRIVING_STATE_CRASHED);
         } else {
             SetState(DRIVING_STATE_NORMAL);
@@ -853,9 +896,9 @@ void Driving::OnFadeComplete() {
     }
     raceEndDipping = false;
     // ProcessRaceOutcome: beating the King on the road starts the victory piece under the result, which runs on
-    // into the ending.
+    // into the ending. DOS Street Rod has no win piece: its ending (0000:a544) only plays effects over the tune.
     AudioManager* am = state.GetAssets().GetAudioManager();
-    if (am && raceEndPendingKing && state.GetAssets().GetGame() != SrGame::SR2) {
+    if (am && raceEndPendingKing && state.GetAssets().GetGame() != SrGame::SR2 && !state.GetAssets().IsDos()) {
         am->PlayVictoryMusic();
     } else if (am && !musicWasPaused) {
         am->ResumeMusic();
@@ -873,11 +916,13 @@ void Driving::ShowTicket() {
     Bitmap* ticket = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ticketId, game});
     Bitmap* hand = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, handId, game});
     if (!ticket || !hand) return;
+    // DOS: the hand at (0, 0x45), the ticket at (88, 0x14), the lines at x 0x5E, y 0x48 and 0x63.
+    const bool dos = SrLibDos();
     ticketBitmap = std::make_unique<Bitmap>(*ticket);
-    ticketBitmap->SetPosition(88, 100 - ticketBitmap->GetNaturalSize().h);
+    ticketBitmap->SetPosition(88, dos ? 0x14 : 100 - ticketBitmap->GetNaturalSize().h);
     ticketBitmap->SetVisible(true);
     ticketHandBitmap = std::make_unique<Bitmap>(*hand);
-    ticketHandBitmap->SetPosition(0, 100);
+    ticketHandBitmap->SetPosition(0, dos ? 0x45 : 100);
     ticketHandBitmap->SetVisible(true);
 
     SFont_Font* font = assets.GetMainFont();
@@ -888,13 +933,15 @@ void Driving::ShowTicket() {
     };
     auto makeLabel = [&](const std::string& text, int y) {
         auto label = std::make_unique<Label>();
-        label->Init(font, 94, y, 0);
+        // DOS: colour scheme 13 (text pen 1).
+        const SDL_Color pen = dosui::Pen(1);
+        label->Init(font, dos ? 0x5E : 94, y, dos ? 0xFF000000u | (pen.r << 16) | (pen.g << 8) | pen.b : 0);
         label->SetText(fit(text));
         label->SetVisible(true);
         return label;
     };
-    ticketName = makeLabel(state.GetPlayerName(), 104);
-    ticketCar = makeLabel(state.GetCurrentCar() ? state.GetCurrentCar()->GetModel().name : "", 131);
+    ticketName = makeLabel(state.GetPlayerName(), dos ? 0x48 : 104);
+    ticketCar = makeLabel(state.GetCurrentCar() ? state.GetCurrentCar()->GetModel().name : "", dos ? 0x63 : 131);
     ticketShown = true;
 }
 
@@ -983,12 +1030,12 @@ void Driving::ShowWreckDialog(const srrace::RaceEndContext& ctx) {
     SDL_Rect dialogRect = {34, 90, 252, 56};
     std::vector<DialogTextConfig> texts = {
         DialogTextConfig{SDL_Rect{38, 94, 248, 10}, GameText::Get(GameText::COULD_BE_WORSE),
-                         {0x00, 0x00, 0x00, 0xFF}, true},
-        DialogTextConfig{SDL_Rect{38, 104, 248, 10}, quote, {0x00, 0x00, 0x00, 0xFF}, true}
+                         {0xFF, 0xFF, 0xFF, 0xFF}, true},
+        DialogTextConfig{SDL_Rect{38, 104, 248, 10}, quote, {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
     if (ctx.tiresBlown) {
         texts.push_back(DialogTextConfig{SDL_Rect{38, 114, 248, 10}, GameText::Get(GameText::PLUS_TIRES),
-                                         {0x00, 0x00, 0x00, 0xFF}, true});
+                                         {0xFF, 0xFF, 0xFF, 0xFF}, true});
     }
 
     std::vector<ButtonConfig> buttons;
@@ -1000,6 +1047,7 @@ void Driving::ShowWreckDialog(const srrace::RaceEndContext& ctx) {
     DialogConfig cfg;
     cfg.bounds = dialogRect;
     cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    cfg.dosScheme = dosui::kGreen;
     cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     cfg.contentAreas = std::vector<SDL_Rect>{dialogRect};
     cfg.font = state.GetAssets().GetMainFont();
@@ -1042,6 +1090,8 @@ void Driving::ApplyRaceWear() {
                                           roll300(RandomEngine()));
         car->AddTireWearRaw(tireRaw);
     }
+    // DOS Street Rod (race_results): the transmission, engine and tires stop at 0x26AC, broken but not past it.
+    if (state.GetAssets().IsDos() && state.GetAssets().GetGame() == SrGame::SR1) car->CapWearRaw(0x26AC);
 
     LOG_INFO("Driving: race wear [%s seg=%d car=%p tireClass=%d] engine +%d raw (now %d%%), "
              "trans +%d raw (now %d%%), tires +%d raw (now %d%%)",
@@ -1105,24 +1155,15 @@ void Driving::SettleRace(RaceOutcome outcome) {
         grudgeResultLine = state.GetGrudgeNight()->ResultMessage();
     }
     racing->ResetRaceOutcome();
-    // On top of the drive legs State::MoveToScene charges.
     if (state.GetAssets().GetGame() == SrGame::SR2) {
-        if (Car* car = state.GetCurrentCar()) car->SetSr2Tune(Sr2DriftTune(car->GetSr2Tune(), RandomEngine()));
+        // DOS ignition timing does not drift.
+        Car* car = state.GetCurrentCar();
+        if (car && !srrace::Sr2Dos()) car->SetSr2Tune(Sr2DriftTune(car->GetSr2Tune(), RandomEngine()));
     }
     state.BurnFuel(
         raceType == RaceType::Drag     ? State::FUEL_PER_DRAG_RACE_TENTHS
       : raceType == RaceType::Aqueduct ? State::FUEL_PER_AQUEDUCT_RACE_TENTHS
                                        : State::FUEL_PER_ROAD_RACE_TENTHS);
-    // King races advance the clock 4h (drag), 5h (Aqueduct) or 7h instead of 2h. Street Rod 2 charges that for
-    // every race it starts from the drive-in (ldrivein.c 0x25092a: 600 / 750 / 1050 ticks).
-    const bool sr2Race = state.GetAssets().GetGame() == SrGame::SR2 && raceType != RaceType::Grudge;
-    if (state.GetAssets().GetGame() == SrGame::SR2 && raceType == RaceType::Grudge) {
-        // lgrudge.c never touches the clock; the trip there and back is charged by the garage.
-    } else if (wasKingRace || sr2Race) {
-        state.AdvanceGameHours(raceType == RaceType::Drag ? 4 : raceType == RaceType::Aqueduct ? 5 : 7);
-    } else {
-        state.AdvanceGameHours(2);
-    }
 
     ApplyRaceWear();
     // What a fresh set left unpaid if the $50 could not be covered.
@@ -1443,6 +1484,10 @@ std::vector<DebugPanel> Driving::GetDebugPanels() {
 }
 
 void Driving::DrawCrashOverlay() {
+    if (dosCockpit) {
+        DrawDosCrash();
+        return;
+    }
     if (crashOverlayBitmap) {
         crashOverlayBitmap->SetVisible(true);
         crashOverlayBitmap->Draw();
@@ -1455,6 +1500,10 @@ void Driving::DrawCrashOverlay() {
 
 void Driving::DrawSteeringDot() {
     if (!racing || racing->IsFlybyMode() || racing->ShouldShowCrashOverlay()) {
+        return;
+    }
+    if (dosCockpit) {
+        DrawDosKnob();
         return;
     }
 
@@ -1473,6 +1522,209 @@ void Driving::DrawSteeringDot() {
     SDL_RenderDrawLine(renderer, x - 1, y + 1, x + 2, y + 1);
     SDL_RenderDrawLine(renderer, x - 1, y + 2, x + 2, y + 2);
     SDL_RenderDrawLine(renderer, x, y + 3, x + 1, y + 3);
+}
+
+// DOS sets palette entries 6/7 to the player's paint for the race screen; SR1 paints only the cockpit and hood.
+Bitmap* Driving::DosPic(int pic) {
+    const bool sr1 = state.GetAssets().GetGame() == SrGame::SR1;
+    if (sr1 && pic != 1014 && pic != 1007) return state.GetAssets().GetDosLib2Sprite(pic - HOT_DATA_SPRITE_BASE);
+    Car* car = raceCar.get();
+    const int colour = car ? car->GetColor() : 0;
+    if (colour != dosPaintColor) {
+        dosPainted.clear();
+        dosPaintColor = colour;
+    }
+    auto it = dosPainted.find(pic);
+    if (it != dosPainted.end()) return it->second.get();
+    const std::vector<uint16_t> ramp = GetStandardCarColor(static_cast<StandardCarColor>(colour));
+    auto bitmap = state.GetAssets().DecodeDosPicture(pic, ramp, DOS_CAR_SHADE_DARK, DOS_CAR_SHADE_LIGHT);
+    Bitmap* raw = bitmap.get();
+    dosPainted[pic] = std::move(bitmap);
+    return raw;
+}
+
+void Driving::DrawDosPic(int pic, SDL_Rect src, int x, int y) {
+    if (Bitmap* b = DosPic(pic)) b->DrawWithRects(src, {x, y, src.w, src.h});
+}
+
+void Driving::DrawDosPic(int pic, int x, int y) {
+    if (Bitmap* b = DosPic(pic)) {
+        const SDL_Rect n = b->GetNaturalSize();
+        b->DrawWithRects({0, 0, n.w, n.h}, {x, y, n.w, n.h});
+    }
+}
+
+// wheel_draw: a dot centred on the knob table's point, dash rows from 100, in pen 11. SR1's is shape_draw_dot
+// (2645:3abf), the shape at DS:606C: rows 3, 5, 5, 5, 3 wide. SR2's (1a21:1288) is the shape at DS:7E94, spans
+// {dx, dy, w} drawn x + dx .. x + dx + w inclusive, so 4, 6, 6, 6, 4 wide.
+void Driving::DrawDosKnob() {
+    if (dosKnobXY.size() < 98) return;
+    const int steer = std::clamp<int>(racing->GetSteerDisplay(), -24, 24);
+    const int x = dosKnobXY[(steer + 24) * 2], y = 100 + dosKnobXY[(steer + 24) * 2 + 1];
+    const bool sr1 = state.GetAssets().GetGame() == SrGame::SR1;
+    const SrLibColor c = DOS_PALETTE[11];
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+    for (int dy = -2; dy <= 2; dy++) {
+        const int half = std::abs(dy) == 2 ? 1 : 2;
+        SDL_RenderDrawLine(renderer, x - half, y + dy, sr1 ? x + half : x + half + 1, y + dy);
+    }
+}
+
+// shifter_draw / shifter_knob: the gate at (0x108, y) of the dash, the knob at the gear's stop.
+void Driving::DrawDosShifter(uint16_t dgroup, int y) {
+    if (dosShifter.size() < 30) return;
+    const bool automatic = racing->IsAutomatic();
+    const int kind = automatic ? 0 : (racing->GetNumGears() == 3 ? 1 : 2);
+    const uint8_t* rec = &dosShifter[10 * kind];
+    auto word = [&](int at) { return static_cast<int16_t>(rec[at] | (rec[at + 1] << 8)); };
+    const int gear = std::clamp<int>(racing->GetCurrentGear(), 0, word(0) - 1);
+    const int stop = automatic ? (racing->IsAutoDriveEngaged() ? 1 : 0) : gear;
+    const std::vector<uint8_t> at = state.GetAssets().ReadDosExe(dgroup, static_cast<uint16_t>(word(8)), 2 * word(0));
+    DrawDosPic(word(2), 0x108, 100 + y);
+    if (at.size() >= static_cast<size_t>(2 * stop + 2)) {
+        DrawDosPic(word(4), 0x108 + static_cast<int8_t>(at[2 * stop]), 100 + y + static_cast<int8_t>(at[2 * stop + 1]));
+    }
+}
+
+// Above 90 mph the glass cracks after 20, 12 and 4 more retraces: {picture, x, y, retraces}.
+void Driving::DrawDosCracks(const int (&cracks)[3][4]) {
+    if (racing->GetSpeed() <= 0x5A) return;
+    const Uint32 elapsed = SDL_GetTicks() - dosCrashStart;
+    for (const auto& c : cracks) {
+        if (elapsed >= static_cast<Uint32>(c[3] * 1000 / 70)) DrawDosPic(c[0], c[1], c[2]);
+    }
+}
+
+// road_draw_mirror's tail (SR2 mirror_finish 0dcb:5a2c): the frame lines, then the mirror's centre copied onto the
+// dash at (8, 3).
+void Driving::DrawDosMirrorFinish(int lineTop) {
+    auto vline = [&](int pen, int x) {
+        const SrLibColor c = DOS_PALETTE[pen];
+        SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+        SDL_RenderDrawLine(renderer, x, lineTop, x, 0x2A);
+    };
+    vline(2, 0xF0);
+    vline(4, 0xF1);
+    vline(4, 0x13E);
+    vline(2, 0x13F);
+    if (roadTexture) {
+        const SDL_Rect src = {0xF8, 0x16 - roadRect.y, 0x20, 21};
+        const SDL_Rect dst = {8, 100 + 3, 0x20, 21};
+        SDL_RenderCopy(renderer, roadTexture, &src, &dst);
+    }
+}
+
+void Driving::DrawDosCockpit() {
+    if (!racing || racing->IsFlybyMode() || racing->ShouldShowCrashOverlay()) return;
+    if (state.GetAssets().GetGame() == SrGame::SR2) {
+        DrawDosSr2Cockpit();
+        return;
+    }
+    // The roof above the view and the dashboard from row 100; the road between.
+    DrawDosPic(1014, {0, 0, 320, 18}, 0, 0);
+    DrawDosPic(1014, {0, 100, 320, 90}, 0, 100);
+    DrawDosMirrorFinish(0x17);
+    DrawDosPic(1006, 0, 0x12);
+    DrawDosPic(1007, 0x58, 0x5F);
+    const bool automatic = racing->IsAutomatic();
+    if (automatic) DrawDosPic(1240, 0x78, 0x7A);
+    // The wheel centred, turned left or right.
+    static constexpr int kWheelPic[3] = {1001, 1002, 1000};
+    const int steer = racing->GetSteerDisplay();
+    DrawDosPic(kWheelPic[(steer != 0) + (steer > 0)], {0, 0, 0xB8, 0x1A}, 0x50, 100 + 0x3F);
+    DrawDosShifter(AssetManager::kDosDgroup, 0x17);
+    if (automatic) DrawDosClock(0x91, 100 + 0x2A, 5, 13, 9, 18, 9, 11);
+    else racing->DrawTachometerNeedleToRenderer(renderer);
+    racing->DrawSpeedometerNeedleToRenderer(renderer);
+}
+
+void Driving::DrawDosCrash() {
+    if (state.GetAssets().GetGame() == SrGame::SR2) {
+        DrawDosSr2Crash();
+        return;
+    }
+    DrawDosPic(1014, {0, 0, 320, 18}, 0, 0);
+    DrawDosPic(1014, {0, 100, 320, 90}, 0, 100);
+    DrawDosPic(1259, {0, 0, 320, 0x5A}, 0, 0x0B);
+    DrawDosPic(1259, {0, 0x59, 320, 108 - 0x59}, 0, 0x59 + 0x0B);
+    DrawDosPic(1260, 0, 0x77);
+    DrawDosKnob();
+    static constexpr int kCracks[3][4] = {{1264, 0x40, 0x54, 20}, {1266, 0xD0, 0x52, 32}, {1265, 0x110, 0x7B, 36}};
+    DrawDosCracks(kCracks);
+}
+
+// clock_draw: two hands, each a base point, a tip and two sides, angles in degrees anticlockwise from 3 o'clock.
+void Driving::DrawDosClock(int cx, int cy, int base, int hourTip, int hourSide, int minTip, int minSide, int pen) {
+    const GameClock::GameTime t = GameClock::GetTime(state.GetElapsedTicks());
+    const int hh = t.hour, mm = t.minute;
+    const SrLibColor c = DOS_PALETTE[pen];
+    SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+    auto hand = [&](int a, int delta, int tip, int side) {
+        auto pt = [&](int deg, int len) {
+            const double r = deg * kPi / 180.0;
+            return SDL_Point{static_cast<int>(std::cos(r) * len) + cx, cy - static_cast<int>(std::sin(r) * len)};
+        };
+        const SDL_Point b = pt(a, base), t = pt(a, tip), p = pt(a + delta, side), m = pt(a - delta, side);
+        SDL_RenderDrawLine(renderer, b.x, b.y, t.x, t.y);
+        SDL_RenderDrawLine(renderer, b.x, b.y, p.x, p.y);
+        SDL_RenderDrawLine(renderer, b.x, b.y, m.x, m.y);
+        SDL_RenderDrawLine(renderer, t.x, t.y, p.x, p.y);
+        SDL_RenderDrawLine(renderer, t.x, t.y, m.x, m.y);
+    };
+    auto steep = [](int a) { const int t = std::abs(a - a / 90 * 90); return t < 10 || t > 80; };
+    const int h = ((hh >> 1) + 20) % 12 + 1;
+    int a = 90 - (30 * h + (mm >> 1));
+    hand(a, steep(a) ? 8 : 5, hourTip, hourSide);
+    a = 90 - 6 * mm;
+    hand(a, steep(a) ? 8 : 4, minTip, minSide);
+}
+
+int Driving::DosSr2Word(int at) const {
+    if (at < 0 || static_cast<size_t>(2 * at + 1) >= dosSr2Pics.size()) return 0;
+    return static_cast<int16_t>(dosSr2Pics[2 * at] | (dosSr2Pics[2 * at + 1] << 8));
+}
+
+// The interior, hood, wheel and clock face by dash type.
+void Driving::DrawDosSr2Cockpit() {
+    Car* car = raceCar.get();
+    const int t = std::clamp(car ? car->GetModel().sprites.dashboard : 0, 0, 2);
+    const bool automatic = racing->IsAutomatic();
+    DrawDosPic(2013, 0, 0);
+    DrawDosPic(DosSr2Word(t), 0, 100);
+    DrawDosMirrorFinish(0x16);
+    if (automatic) DrawDosPic(DosSr2Word(12 + 3 * (3 + t)), DosSr2Word(13 + 3 * (3 + t)), 100 + DosSr2Word(14 + 3 * (3 + t)));
+    DrawDosPic(2005, {0, 2, 80, 2}, 0xF0, 0x14);
+    DrawDosPic(2005, {32, 0, 16, 2}, 0x110, 0x12);
+    DrawDosPic(2005, {0, 25, 80, 2}, 0xF0, 0x2B);
+    DrawDosPic(DosSr2Word(12 + 3 * t), DosSr2Word(13 + 3 * t), DosSr2Word(14 + 3 * t));
+    DrawDosPic(2003, 0, 0x12);
+    const int steer = racing->GetSteerDisplay();
+    DrawDosPic(DosSr2Word(3 + 3 * t + (steer != 0) + (steer > 0)), {0, 0, 0xB8, 0x1E}, 0x50, 100 + 0x3C);
+    DrawDosShifter(AssetManager::kDosSr2Dgroup, 0x27);
+    if (automatic) {
+        // The tach's centre, base radius and hand length per dash type. clock_draw (1a21:070e) gives both hands
+        // sides of 9/16 the length, in the needle pen.
+        static constexpr int kCx[3] = {126, 220, 203}, kCy[3] = {49, 46, 40}, kBase[3] = {4, 5, 2}, kLen[3] = {11, 11, 7};
+        const int hourTip = 3 * kLen[t] / 4;
+        DrawDosClock(kCx[t], 100 + kCy[t], kBase[t], hourTip, 3 * hourTip / 4, kLen[t], 3 * hourTip / 4, 3);
+    } else {
+        racing->DrawTachometerNeedleToRenderer(renderer);
+    }
+    racing->DrawSpeedometerNeedleToRenderer(renderer);
+}
+
+void Driving::DrawDosSr2Crash() {
+    Car* car = raceCar.get();
+    const int t = std::clamp(car ? car->GetModel().sprites.dashboard : 0, 0, 2);
+    DrawDosPic(2013, 0, 0);
+    DrawDosPic(DosSr2Word(t), 0, 100);
+    DrawDosPic(2064, {0, 0, 320, 0x59}, 0, 0x0B);
+    DrawDosPic(2064, {0, 0x59, 320, 108 - 0x59}, 0, 0x64);
+    if (t != 2) DrawDosPic(t == 0 ? 2048 : 2065, 0x40, 0x5A);
+    DrawDosPic(2066, 0, 0x77);
+    DrawDosKnob();
+    static constexpr int kCracks[3][4] = {{2052, 0x40, 0x54, 20}, {2054, 0xD0, 0x52, 32}, {2053, 0x110, 0x7B, 36}};
+    DrawDosCracks(kCracks);
 }
 
 void Driving::OnSceneExit() {

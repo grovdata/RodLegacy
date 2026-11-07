@@ -87,14 +87,19 @@ const SDL_Color kIconLine = {0xd1, 0xd1, 0xd1, 0xFF};
 SDL_Surface* HeadingStrip(SFont_Font* font, const char* text, int w, int h) {
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
     if (!s) return nullptr;
+    // DOS: no grey band on the DOS panel, black text and rules.
+    const bool dos = SrLibDos();
     SDL_FillRect(s, nullptr, SDL_MapRGBA(s->format, kIconBody.r, kIconBody.g,
-                                         kIconBody.b, 0xFF));
+                                         kIconBody.b, dos ? 0 : 0xFF));
 
     const int textW = SFont_TextWidth(font, text);
     const int textX = (w - textW) / 2;
+    if (dos) SDL_SetSurfaceColorMod(font->Surface, 0, 0, 0);
     SFont_Write(s, font, textX, (h - SFont_TextHeight(font)) / 2, text);
+    if (dos) SDL_SetSurfaceColorMod(font->Surface, 0xFF, 0xFF, 0xFF);
 
-    const Uint32 rule = SDL_MapRGBA(s->format, 0xFF, 0xFF, 0xFF, 0xFF);
+    const Uint8 ink = dos ? 0 : 0xFF;
+    const Uint32 rule = SDL_MapRGBA(s->format, ink, ink, ink, 0xFF);
     const int ruleY = h / 2;
     const int gap = 4;
     const int rightX = textX + textW + gap;
@@ -177,7 +182,7 @@ std::unique_ptr<ListDialog> MakeKeyBindingsDialog(SFont_Font* font,
     cfg.font = font;
     cfg.texts = {
         DialogTextConfig{SDL_Rect{bounds.x + 3, bounds.y + 4, bounds.w - 6, 10},
-                         "Controls", {0x00, 0x00, 0x00, 0xFF}, true},
+                         "Controls", {0xFF, 0xFF, 0xFF, 0xFF}, true},
     };
     cfg.lines = {{bounds.x + 4, 12, bounds.w - 8, 1}};
 

@@ -51,3 +51,16 @@ TEST_CASE("phone guy: frames stay inside the two sheets, holds cover them all") 
     CHECK(kGuyFrames[kGuySteps - 1] == 0);  // ends where it started
     for (uint8_t h : kGuyHold) CHECK(h > 0);
 }
+
+TEST_CASE("DOS Street Rod 2 car-hop: 77 steps in from the right edge and back out") {
+    for (int d = 0; d < 2; d++) {
+        int steps = 0;
+        for (const WaitressRun& r : kSr2WaitressRuns[d]) steps += r.count;
+        CHECK(steps == kSr2WaitressSteps);
+        for (uint8_t f : kSr2WaitressFrames[d]) CHECK((f >= 1 && f <= 11));
+    }
+    CHECK(Sr2WaitressX(0, 0) == 320);
+    CHECK(Sr2WaitressX(0, kSr2WaitressSteps) == 320 - 71 * 3 - 3 * 2);
+    CHECK(Sr2WaitressX(1, kSr2WaitressSteps) == 0x68 + 3 * 2 + 70 * 3);
+    CHECK(kSr2WaitressFrames[0][kSr2WaitressSteps - 1] == 11);
+}

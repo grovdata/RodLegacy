@@ -1,4 +1,5 @@
 #include "race/track_gen.h"
+#include "parsers/libp.h"
 
 #include <algorithm>
 #include <cstring>
@@ -455,6 +456,77 @@ void BuildGrudgeStrip(TrackData& track) {
     }
 }
 
+namespace {
+
+// The approach's hill pairs; the cursor advances THROUGH each block. Then the speed-limit sign.
+void AddApproachHills(TrackData& track) {
+    for (int i = 220; i + 90 < 380;) {
+        for (int k = 0; k < 17; ++k) {
+            track.elev[i++] = GENTLE[k];
+        }
+        i += 20;
+        for (int k = 0; k < 17; ++k) {
+            track.elev[i++] = static_cast<int16_t>(-GENTLE[k]);
+        }
+        i += 30;
+    }
+    track.flags[385] |= 0x0100;
+}
+
+// SR2 DOS track_build_all's race road (0dcb:2866, segments 0xB4..0x3DD), lvl = roadType. Its right drop (0x8000),
+// hazards and bank markers come from BuildWalls and ScatterHazards.
+void Sr2DosRaceRoad(TrackData& track, RaceRng& rng, int lvl) {
+    for (int i = 180; i < 0x3DE; ++i) {
+        uint16_t& L = track.left[i];
+        uint16_t& R = track.right[i];
+        if ((i + 1) % ((lvl + 1) * 4) == 0) track.flags[i] = 0x0008;
+        if (i % ((lvl + 1) * 4) == 0) { L |= 1; R |= 1; }
+        if ((i + 2) % ((lvl + 1) * 8) == 0) track.flags[i] |= 0x0002;
+        if (rng.Next(lvl * 200 + 7) == 0) L |= 0x8000;
+        if (lvl == 0) {
+            if (rng.Next(0x23) == 0) { L |= 0x40; track.left[i - 1] |= 0x40; track.left[i - 2] |= 0x40; }
+            if (rng.Next(0x19) == 0) { R |= 0x40; track.right[i - 2] |= 0x40; }
+        } else {
+            if (rng.Next(lvl * 100 + 0x23) == 0) L |= 0x40;
+            if (rng.Next(lvl * 100 + 0x19) == 0) R |= 0x40;
+        }
+        if (rng.Next(lvl * 0x4B + 4) == 0 && !(L & 0x40)) {
+            L |= 0x80;
+            if (rng.Next(2) == 0) L |= 2;
+        }
+        if (rng.Next(lvl * 0x4B + 6) == 0 && !(R & 0x40)) {
+            R |= 0x80;
+            if (rng.Next(2) == 0) R |= 2;
+        }
+        if (rng.Next(lvl * 100 + 0x15) == 0) L |= 4;
+        if (rng.Next(lvl * 100 + 0x19) == 0) R |= 4;
+        if (rng.Next(lvl * 100 + 0x17) == 0 && !(L & 4)) L |= 8;
+        if (rng.Next(lvl * 100 + 0x1E) == 0 && !(R & 4)) R |= 8;
+        if (rng.Next(lvl * 0x32 + 2) == 0) {
+            L |= 0x100;
+            if (rng.Next(2) == 0) L |= 0x200;
+        }
+        if (rng.Next(lvl * 0x32 + 2) == 0) {
+            R |= 0x100;
+            if (rng.Next(2) == 0) R |= 0x200;
+        }
+    }
+    // The drag finish line, no banner.
+    track.left[0x17B] &= 0x1811;
+    track.right[0x17B] &= 0x1811;
+    track.flags[0x17B] |= 0x0010;
+    // The one overhead sign.
+    const int r = rng.Next(0x8C);
+    int s = r + 0xDC;
+    if (track.right[s] & 2) s = r + 0xDB;
+    track.left[s] &= 0x9811;
+    track.right[s] &= 0x9811;
+    track.flags[s] |= 0x8000;
+    AddApproachHills(track);
+}
+
+}  // namespace
+
 void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType, TrackGenSource source) {
     for (int i = 0; i < TRACK_SEGMENTS; ++i) {
         ClearAll(track, i);
@@ -533,11 +605,13 @@ void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType, TrackGenSource
             track.right[i] |= 0x0080;
         }
 
+        // SR2 DOS marks its town palms 0x8000, which nothing in town draws (race_render.md track_build_all).
+        const uint16_t palm = SrLibDosSr2() ? 0 : 0x0020;
         if (rng.Next(roadType * 40 + 6) == 0 && (track.left[i] & 0x0010) == 0) {
-            track.left[i] |= 0x0020;
+            track.left[i] |= palm;
         }
         if (rng.Next(roadType * 40 + 7) == 0 && (track.right[i] & 0x0010) == 0) {
-            track.right[i] |= 0x0020;
+            track.right[i] |= palm;
         }
         if (rng.Next(roadType * 40 + 3) == 0 && (track.left[i] & 0x0010) == 0) {
             track.left[i] |= 0x0100;
@@ -548,12 +622,21 @@ void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType, TrackGenSource
     }
 
     // The original sets bits 6/7 of the word's high byte, i.e. 0x4000/0x8000.
-    track.flags[10 + rng.Next(45)] |= 0x4000;
-    track.flags[10 + rng.Next(45)] |= 0x8000;
-    track.flags[65 + rng.Next(55)] |= 0x4000;
-    track.flags[65 + rng.Next(55)] |= 0x8000;
-    track.flags[115 + rng.Next(55)] |= 0x4000;
-    track.flags[115 + rng.Next(55)] |= 0x8000;
+    if (SrLibDosSr2()) {
+        track.flags[10 + rng.Next(20)] |= 0x4000;
+        track.flags[35 + rng.Next(15)] |= 0x8000;
+        track.flags[65 + rng.Next(20)] |= 0x4000;
+        track.flags[90 + rng.Next(30)] |= 0x8000;
+        track.flags[115 + rng.Next(20)] |= 0x4000;
+        track.flags[140 + rng.Next(20)] |= 0x8000;
+    } else {
+        track.flags[10 + rng.Next(45)] |= 0x4000;
+        track.flags[10 + rng.Next(45)] |= 0x8000;
+        track.flags[65 + rng.Next(55)] |= 0x4000;
+        track.flags[65 + rng.Next(55)] |= 0x8000;
+        track.flags[115 + rng.Next(55)] |= 0x4000;
+        track.flags[115 + rng.Next(55)] |= 0x8000;
+    }
 
     // The three buildings a cruise pulls up at are in both games.
     track.right[44] |= 0x0001;
@@ -568,6 +651,11 @@ void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType, TrackGenSource
         track.left[82] |= 0x0800;
         track.left[135] |= 0x1000;
         track.left[130] |= 0x0800;
+    }
+
+    if (SrLibDosSr2()) {
+        Sr2DosRaceRoad(track, rng, roadType);
+        return;
     }
 
     for (int i = 180; i < TRACK_SEGMENTS; ++i) {
@@ -678,18 +766,7 @@ void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType, TrackGenSource
     track.right[r] &= 0x1801;
     track.flags[r] |= 0x4000;
 
-    // The cursor advances THROUGH each block.
-    for (int i = 220; i + 90 < 380;) {
-        for (int k = 0; k < 17; ++k) {
-            track.elev[i++] = GENTLE[k];
-        }
-        i += 20;
-        for (int k = 0; k < 17; ++k) {
-            track.elev[i++] = static_cast<int16_t>(-GENTLE[k]);
-        }
-        i += 30;
-    }
-    track.flags[385] |= 0x0100;
+    AddApproachHills(track);
 }
 
 // Both hazards are placed only past this segment, i.e.
@@ -840,14 +917,14 @@ void ApplyHillProfile(TrackData& track, int segments) {
     }
 }
 
-void GenerateTrackShapes(TrackData& track, int variant, TrackGenSource source) {
+void GenerateTrackShapes(TrackData& track, int variant, TrackGenSource source, int roadType) {
     gShape = &TrackParams(source);
     gVariantRows = SHAPE_SEQUENCES[source == TrackGenSource::StreetRod2 ? 1 : 0];
 
     const int selectedVariant = ((variant % 10) + 10) % 10;
     const int segments = std::min(gShape->segments, TRACK_SEGMENTS);
     for (int i = 380; i < segments; ++i) {
-        ClearGeneratedSegment(track, i, 1);
+        ClearGeneratedSegment(track, i, roadType);
     }
 
     // FUN_0024c1d6 builds the walls first; its narrows only go where the walls differ.
@@ -871,6 +948,8 @@ void GenerateTrackShapes(TrackData& track, int variant, TrackGenSource source) {
     if (gShape->rollingHills) {
         ApplyHillProfile(track, segments);
     }
+    // SR2 DOS track_build_course: Mulholland's finish line, the segment before its finish at 0x3C0.
+    if (source == TrackGenSource::StreetRod2 && SrLibDosSr2()) track.flags[0x3BF] |= 0x0010;
 }
 
 

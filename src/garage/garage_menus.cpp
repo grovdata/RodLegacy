@@ -190,11 +190,6 @@ void Garage::InitOptionsDialog() {
     const int arrowWidth = 20;
     const int arrowHeight = 14;
 
-    AudioManager* am = state.GetAssets().GetAudioManager();
-
-    // AudioManager is null under --mute.
-    bool hasAudio = am != nullptr;
-
     // Rows advance as a cursor so skipped rows leave no gap; starting at y 24 keeps them clear of the HUD.
     SDL_Rect optionsDialogRect = {60, 24, 200, 0};
 
@@ -237,12 +232,13 @@ void Garage::InitOptionsDialog() {
     buttons.push_back({videoRect, "Video", nullptr, false, 12});
     y += rowHeight;
 
-    if (hasAudio) {
-        SDL_Rect soundRect = {innerLeft, rowY(buttonHeight), labelWidth, buttonHeight};
-        dialogZones.push_back(Zone("sound", "Volume, soundtrack and engine sound", soundRect));
-        buttons.push_back({soundRect, "Sound", nullptr, false, 11});
-        y += rowHeight;
-    }
+    // AudioManager is null under --mute.
+    const bool hasAudio = state.GetAssets().GetAudioManager() != nullptr;
+    SDL_Rect soundRect = {innerLeft, rowY(buttonHeight), labelWidth, buttonHeight};
+    dialogZones.push_back(Zone("sound", hasAudio ? "Volume, soundtrack and engine sound"
+                                                 : "Game is in muted mode (--mute)", soundRect));
+    buttons.push_back({soundRect, "Sound", nullptr, false, 11});
+    y += rowHeight;
 
     // Full dialog width: "Key bindings" does not fit the narrow button column.
     SDL_Rect keyBindingsRect = {innerLeft, rowY(buttonHeight), labelWidth, buttonHeight};
@@ -251,7 +247,7 @@ void Garage::InitOptionsDialog() {
     y += rowHeight;
 
     SDL_Rect settingsRect = {innerLeft, rowY(buttonHeight), labelWidth, buttonHeight};
-    dialogZones.push_back(Zone("settings", "Settings with no other UI", settingsRect));
+    dialogZones.push_back(Zone("settings", "Other settings", settingsRect));
     buttons.push_back({settingsRect, "Settings", nullptr, false, 8});
     y += rowHeight;
 
@@ -303,6 +299,7 @@ void Garage::InitOptionsDialog() {
                 ShowSettingsDialog();
                 break;
             case 11:
+                if (!state.GetAssets().GetAudioManager()) break;
                 optionsDialog->Hide();
                 InitSoundDialog();
                 SetActiveDialog(soundDialog.get());
@@ -318,7 +315,7 @@ void Garage::InitOptionsDialog() {
     optionsDialog = std::make_unique<Dialog>(optionsDialogConfig);
 }
 
-// Only whole-number scales of 320x200 that fit the display are offered, one row each.
+// Only whole-number scales of the picture that fit the display are offered, one row each.
 void Garage::InitVideoDialog() {
     const int buttonWidth = 66;
     const int buttonHeight = 16;
@@ -326,13 +323,14 @@ void Garage::InitVideoDialog() {
     const int listRow = 10;
     const int maxRows = 6;
     const int scrollW = 15;
-    const SDL_Color black = {0x00, 0x00, 0x00, 0xFF};
+    const SDL_Color white = {0xFF, 0xFF, 0xFF, 0xFF};
 
     const int maxScale = video::MaxScale();
     std::vector<std::string> labels;
+    // With 4:3 only every fifth scale is whole in both directions (5x6 blocks at 5x); square ones always are.
     for (int s = 1; s <= maxScale; ++s) {
         labels.push_back(std::to_string(s) + "x   " + std::to_string(GAME_WIDTH * s) + "x" +
-                         std::to_string(GAME_HEIGHT * s));
+                         std::to_string(video::ScreenHeight() * s) + (video::Aspect43() && s % 5 == 0 ? " *" : ""));
     }
 
     // What is on screen now: the window, or in fullscreen the desktop and the whole-scale picture inside it.
@@ -340,31 +338,32 @@ void Garage::InitVideoDialog() {
     SDL_Rect desktop = {0, 0, 0, 0};
     const int display = std::max(0, SDL_GetWindowDisplayIndex(win));
     if (video::Fullscreen() && SDL_GetDisplayBounds(display, &desktop) == 0) {
-        const int s = video::MaxScaleFor(desktop.w, desktop.h, 0);
+        const int s = video::MaxScaleFor(desktop.w, desktop.h, 0, video::ScreenHeight());
         now = "Now: " + std::to_string(desktop.w) + "x" + std::to_string(desktop.h) + ", picture " +
-              std::to_string(GAME_WIDTH * s) + "x" + std::to_string(GAME_HEIGHT * s);
+              std::to_string(GAME_WIDTH * s) + "x" + std::to_string(video::ScreenHeight() * s);
     } else {
         now = "Now: " + std::to_string(GAME_WIDTH * video::Scale()) + "x" +
-              std::to_string(GAME_HEIGHT * video::Scale());
+              std::to_string(video::ScreenHeight() * video::Scale());
     }
 
-    SDL_Rect rect = {60, 24, 200, 0};
+    // Higher than the Options dialog so the 4:3 note still clears the HUD line at the bottom.
+    SDL_Rect rect = {60, 14, 200, 0};
     const int pad = 5;
     const int innerLeft  = rect.x + pad;
     const int innerRight = rect.x + rect.w - pad;
     const int labelWidth = innerRight - innerLeft;
-    const int rowHeight = 18;
+    const int rowHeight = 16;
     const int fontHeight = SFont_TextHeight(state.GetAssets().GetMainFont());
 
     int y = rect.y + 17;
     auto rowY = [&](int h) { return y + (rowHeight - h) / 2; };
 
     std::vector<Zone> zones;
-    std::vector<DialogTextConfig> texts = {{SDL_Rect{rect.x, rect.y + 3, rect.w, 10}, "Video", black, true}};
+    std::vector<DialogTextConfig> texts = {{SDL_Rect{rect.x, rect.y + 3, rect.w, 10}, "Video", white, true}};
     std::vector<ButtonConfig> buttons;
     std::vector<Button*> buttonPtrs;
 
-    texts.push_back({SDL_Rect{innerLeft, y + 2, labelWidth, 10}, "Window size:", black, false});
+    texts.push_back({SDL_Rect{innerLeft, y + 2, labelWidth, 10}, "Window size:", white, false});
     y += 13;
     // Tall enough for the four scroll buttons; a 4K screen offers ten sizes.
     SDL_Rect listBox = {innerLeft + 4, y, labelWidth - scrollW - 10, std::max(maxRows * listRow, 4 * (scrollW + 1))};
@@ -375,15 +374,20 @@ void Garage::InitVideoDialog() {
     SDL_Rect scrollBottom = {scrollX, listBox.y + listBox.h - scrollW, scrollW, scrollW};
     zones.push_back(Zone("scale_list", video::Fullscreen()
                                            ? "Window size, used when fullscreen is off"
-                                           : "Window size, whole multiples of 320x200 that fit the screen",
+                                           : "Window size, whole multiples that fit the screen",
                          listBox));
     y += listBox.h + 4;
 
-    texts.push_back({SDL_Rect{innerLeft, y, labelWidth, 10}, now, black, false});
+    if (video::Aspect43()) {
+        texts.push_back({SDL_Rect{innerLeft, y, labelWidth, 10}, "* integer scale, sharpest", white, false});
+        y += 10;
+    }
+
+    texts.push_back({SDL_Rect{innerLeft, y, labelWidth, 10}, now, white, false});
     y += 12;
 
     SDL_Rect fullRect = {innerRight - checkboxSize, rowY(checkboxSize), checkboxSize, checkboxSize};
-    texts.push_back({SDL_Rect{innerLeft, rowY(fontHeight), labelWidth, 10}, "Fullscreen:", black, false});
+    texts.push_back({SDL_Rect{innerLeft, rowY(fontHeight), labelWidth, 10}, "Fullscreen:", white, false});
     zones.push_back(Zone("fullscreen", "Fill the screen at the largest whole scale (F11)", fullRect));
     CheckboxConfig fullCfg;
     fullCfg.bounds = fullRect;
@@ -397,9 +401,25 @@ void Garage::InitVideoDialog() {
     buttonPtrs.push_back(new Checkbox(fullCfg));
     y += rowHeight;
 
+    SDL_Rect aspectRect = {innerRight - checkboxSize, rowY(checkboxSize), checkboxSize, checkboxSize};
+    texts.push_back({SDL_Rect{innerLeft, rowY(fontHeight), labelWidth, 10}, "4:3 aspect ratio:", white, false});
+    zones.push_back(Zone("aspect", "Corrected aspect ratio", aspectRect));
+    aspect43_ = video::Aspect43();
+    CheckboxConfig aspectCfg;
+    aspectCfg.bounds = aspectRect;
+    aspectCfg.value = &aspect43_;
+    aspectCfg.index = 3;
+    aspectCfg.onChange = [this](bool checked) {
+        video::SetAspect43(checked);
+        video::Save();
+        rebuildVideo_ = true;
+    };
+    buttonPtrs.push_back(new Checkbox(aspectCfg));
+    y += rowHeight;
+
     SDL_Rect backRect = {innerRight - buttonWidth, rowY(buttonHeight), buttonWidth, buttonHeight};
     zones.push_back(Zone("back", "Forget it", backRect));
-    ButtonConfig backButton = {backRect, "Forget it", nullptr, true, 3};
+    ButtonConfig backButton = {backRect, "Forget it", nullptr, true, 4};
     backButton.cancelChoice = true;
     buttons.push_back(backButton);
     y += rowHeight;
@@ -419,7 +439,7 @@ void Garage::InitVideoDialog() {
     cfg.font            = state.GetAssets().GetMainFont();
     cfg.onZoneHover     = [this](Zone& zone) { this->hud->SetText(zone.GetText().c_str()); };
     cfg.onButtonPressed = [this](int buttonIndex) {
-        if (buttonIndex != 3) return;
+        if (buttonIndex != 4) return;
         videoDialog->Hide();
         InitOptionsDialog();
         SetActiveDialog(optionsDialog.get());

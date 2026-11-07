@@ -169,7 +169,7 @@ CarPtr Roster::GenerateRandomCar(const CarModel& model) {
     car->SetBumpersStripped(areBumpersStripped);
     // Only lib.p art is recoloured; DOS cars carry their own paint.
     const CarSetDef& setDef = GetCarSetDefs()[model.carSet];
-    if (setDef.art == CarSetArt::AmigaLibP) {
+    if (setDef.art == CarSetArt::AmigaLibP && !model.dosArt) {
         state.GetAssets().UpdateAssetWithCarPalette(state.GetAssets().GetLibPData(setDef.game),
                                                     model.sprites.body, randomColor, setDef.game);
     }
@@ -380,6 +380,43 @@ Opponent* Roster::GetKingOpponent(CarData& carData, const SrCarSpecEntry& kingSp
     // his body. Its spec bytes match his, so this is his real car. Upgrade if he ever needs his own metadata row.
     CarModel model = carData.GetModelFromIndex(baseCar);
     model.sprites.body = sr2 ? SR2_KING_SHELBY_500 : THE_KING_CHEVROLET_CORVETTE_1963_BODY;
+    if (model.dosArt && sr2) {
+        // SR2_DATA's car 21 is his.
+        DataParser dp;
+        const std::vector<CarSpriteRefs> dosSprites = dp.ParseCarSpritesDOSSr2(state.GetAssets().GetDosHotData());
+        int count = 0;
+        CarMetadata_t* layout = dp.ReadCarLayoutDOSSr2(state.GetAssets().GetDosHotData(), &count);
+        const auto& entries = state.GetAssets().GetDosLib2Entries();
+        const int body = dosSprites.empty() ? -1 : dosSprites.back().body;
+        if (body >= 0 && body < entries.first && layout && count > 0) {
+            model.sprites.body = body;
+            model.width = entries.second[body].width;
+            model.height = entries.second[body].height;
+            model.offsets = layout[count - 1].offsets;
+            model.offsets.offsetYTires = std::max(0, model.height - 26);
+        }
+        free(layout);
+    } else if (model.dosArt) {
+        // HOT_DATA's last car slot is his.
+        DataParser dp;
+        const std::vector<CarSpriteRefs> dosSprites = dp.ParseCarSpritesDOS(state.GetAssets().GetDosHotData());
+        const auto& entries = state.GetAssets().GetDosLib2Entries();
+        const int body = dosSprites.empty() ? -1 : dosSprites.back().body;
+        if (body >= 0 && body < entries.first) {
+            model.sprites.body = body;
+            model.width = entries.second[body].width;
+            model.height = entries.second[body].height;
+            model.offsets.offsetYTires = CarSetWheelY(CarSetArt::DosLib, model.height);
+        }
+        const byte_vector& hot = state.GetAssets().GetDosHotData();
+        const size_t at = HOT_DATA_OFFSETS_START + (HOT_DATA_CAR_COUNT - 1) * 12;
+        if (hot.size() >= at + 4) {
+            model.offsets.offsetXRearTire = hot[at];
+            model.offsets.offsetXFrontTire = hot[at + 1];
+            model.offsets.offsetXDriver = hot[at + 2];
+            model.offsets.offsetYDriver = hot[at + 3];
+        }
+    }
     // His body art already has the scoop.
     model.sprites.airScoop = -1;
     // His sprite ref record is all zeros, so style 0: the opponent sprite block that is his alone.

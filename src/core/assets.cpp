@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "core/assets.h"
+#include <algorithm>
 #include "core/game_text.h"
 
 #include <exepack/unpack.hpp>
@@ -14,6 +15,7 @@
 #include "core/zip_utils.h"
 #include "race/race_sim.h"
 #include <functional>
+#include <set>
 #include <fstream>
 
 static size_t hashPalette(const std::vector<uint16_t>& palette) {
@@ -115,6 +117,25 @@ void AssetManager::InitMousePointers() {
         mousePointer->LoadBitmapFromChunky(buffer, info.width, info.height);
         mousePointer->SetDimensions(info.width, info.height);
         mousePointers[pointer] = std::move(mousePointer);
+    }
+
+    if (!SrLibDos()) return;
+    // LIB1 1 in the Amiga's pointer order: SR1's wrench, hand, pump and rag 24 wide, SR2's first three 16 wide.
+    const int count = SrLibDosSr2() ? 3 : 4;
+    const int w = SrLibDosSr2() ? 16 : 24;
+    auto sheet = DecodeDosSprite(dosLib1, dosLib1Entries, DOS_LIB1_MOUSE_POINTERS);
+    for (int i = 0; sheet && i < count; i++) {
+        auto ptr = std::make_unique<Bitmap>(w, 16, 32);
+        SDL_Rect src = {0, 16 * i, w, 16};
+        SDL_SetSurfaceBlendMode(sheet->GetSurface(), SDL_BLENDMODE_NONE);
+        SDL_BlitSurface(sheet->GetSurface(), &src, ptr->GetSurface(), nullptr);
+        ptr->UpdateFromSurface();
+        ptr->SetDimensions(w, 16);
+        mousePointers[static_cast<SrLibAmigaSpriteAsset>(i)] = std::move(ptr);
+    }
+    // No thumbs on DOS.
+    for (SrLibAmigaSpriteAsset thumb : {SrLibAmigaSpriteAssetMousePointerThumbsUp, SrLibAmigaSpriteAssetMousePointerThumbsDown}) {
+        mousePointers[thumb] = std::make_unique<Bitmap>(*mousePointers[SrLibAmigaSpriteAssetMousePointerHand]);
     }
 }
 
@@ -376,9 +397,11 @@ void AssetManager::InitAudio(bool muteAudio) {
     }
 }
 
-void AssetManager::Init(const fs::path& validatedPath, bool muteAudio, SrGame whichGame) {
+void AssetManager::Init(const fs::path& validatedPath, bool muteAudio, SrGame whichGame, bool dosVersion) {
     try {
         game = whichGame;
+        dos = dosVersion;
+        g_dosPaints = dos;
         gameBasePath = validatedPath;
         dataPath = gameBasePath;
         InitFonts();
@@ -426,16 +449,9 @@ void AssetManager::ReadAssets() {
             UpdateAsset(played.libP, i, game);
         }
 
-        // SR2 has no stickers.
-        if (carDecals == nullptr && game == SrGame::SR1) {
-            auto *decals = (AnimatedBitmap*)GetBitmapAsset({LibAssetSpritesheet, SrLibFileAmigaLibP, DECALS});
-            if (!decals) {
-                throw AssetLoadError("Failed to load car decals");
-            }
-            SDL_Rect cropDecal = {4, 9, 222, 51};
-            decals->Crop(cropDecal);
-            carDecals = decals;
-        }
+        InitDosArt();
+
+        LoadCarDecals();
 
         InitMousePointers();
         InitDosAssets();
@@ -506,7 +522,22 @@ std::vector<uint16_t> AssetManager::GetAssetPalette(const Asset& asset) {
                          Files(asset.game).palettes);
 }
 
+// In the DOS version every picture should be DOS art; this lists the Amiga ones that get through (--debug).
+static void NoteAmigaArtInDos(const Asset& asset, const char* how) {
+    static std::set<std::pair<int, int>> seen;
+    if (!SrLibDos() || asset.location != SrLibFileAmigaLibP) return;
+    if (seen.insert({static_cast<int>(asset.game), asset.id}).second) {
+        LOG_INFO("DOS mode, Amiga picture: game %d id %d (%s)", static_cast<int>(asset.game), asset.id, how);
+    }
+}
+
 Bitmap* AssetManager::GetBitmapAsset(const Asset& asset) {
+    // Street Rod 2 also shows some of Street Rod's lib.p screens (the roster, the hall of fame).
+    if (((SrLibDosSr1() && asset.game == SrGame::SR1) || SrLibDosSr2()) && asset.location == SrLibFileAmigaLibP) {
+        if (Bitmap* dos = GetDosArt(asset)) return dos;
+    }
+    NoteAmigaArtInDos(asset, "plain");
+
     for (auto& i : imageAssets) {
         if (i.first == asset) {
             return i.second.get();
@@ -525,6 +556,22 @@ Bitmap* AssetManager::GetBitmapAsset(const Asset& asset) {
     return nullptr;
 }
 
+// SR2 has no stickers.
+void AssetManager::LoadCarDecals() {
+    if (game != SrGame::SR1) return;
+    const Asset asset = {LibAssetSpritesheet, SrLibFileAmigaLibP, DECALS};
+    const SDL_Rect cropDecal = {4, 9, 222, 51};
+    if (!amigaDecals) {
+        const SrDosArt saved = SrLibDosArt();
+        SrLibSetDosArt(SrDosArt::Off);
+        amigaDecals = static_cast<AnimatedBitmap*>(GetBitmapAsset(asset));
+        SrLibSetDosArt(saved);
+        if (!amigaDecals) throw AssetLoadError("Failed to load car decals");
+        amigaDecals->Crop(cropDecal);
+    }
+    carDecals = amigaDecals;
+}
+
 AnimatedBitmap* AssetManager::GetCarDecals() {
     return this->carDecals;
 }
@@ -538,6 +585,7 @@ Bitmap* AssetManager::GetBitmapAssetWithPalette(byte_vector& libfile, Asset asse
         return it->second.get();
     }
 
+    NoteAmigaArtInDos(asset, "car paint");
     CreateAndCachePaletteVariant(libfile, asset, carPalette, cacheKey);
     return paletteVariantCache[cacheKey].get();
 }
@@ -608,32 +656,47 @@ byte_vector AssetManager::LoadDosDataFile(const fs::path& loosePath, const fs::p
 
 std::unique_ptr<Bitmap> AssetManager::DecodeDosSprite(byte_vector& libData,
         const std::pair<int, std::vector<DOSBitmapEntry_t>>& entries, int index,
-        const std::vector<uint16_t>* carPalette) {
+        const std::vector<uint16_t>* carPalette, bool sheet, int darkEntry, int lightEntry,
+        const Palette* fixedPalette) {
     if (index < 0 || index >= entries.first) {
         return nullptr;
     }
 
     DOSBitmapEntry_t entry = entries.second[index];
     std::vector<uint8_t> planarData = bp.ReadImageDOS(libData, entry, index, entries.first);
-    Palette palette = carPalette ? bp.GetDOSCarPalette(entry.type, *carPalette)
-                                 : bp.GetDOSPalette(entry.type);
+    Palette palette = fixedPalette ? *fixedPalette
+                    : carPalette   ? bp.GetDOSCarPalette(entry.type, *carPalette, darkEntry, lightEntry)
+                                   : bp.GetDOSPalette(entry.type);
+    // Street Rod's pictures in Street Rod 2 (its cars and drivers) keep Street Rod's palette: colour 10 is red there,
+    // light blue in SR2's screens.
+    if (!fixedPalette && SrLibDosSr2() && &libData != &dosLib3 && &libData != &sr1DosLib2) {
+        const Palette screen = DosPaletteFromRegisters(DOS_SR2_SCREEN_REGS);
+        for (int i = 1; i < 16; i++) {
+            if (i != 6 && i != 7) palette[i] = screen[i];
+        }
+    }
     std::vector<SrLibColor> chunkyData = bp.PlanarToChunky(planarData, entry, palette);
 
-    auto bitmap = std::make_unique<Bitmap>();
+    std::unique_ptr<Bitmap> bitmap = sheet ? std::make_unique<AnimatedBitmap>() : std::make_unique<Bitmap>();
     // Opaque, so black pixels are preserved.
     bitmap->LoadBitmapFromChunky(chunkyData, entry.width, entry.height, false, true);
 
-    // Punch alpha directly: a colour key is ignored when converting a surface that already has alpha.
+    // Colour 0 is see-through: punch alpha by pixel value, since a paint colour can equal the colour-0 marker.
     if (entry.type == 1) {
         SDL_Surface* surf = bitmap->GetSurface();
-        if (surf) {
-            const SrLibColor& key = palette[0];
+        const size_t plane = static_cast<size_t>(entry.width / 8 * entry.height);
+        if (surf && planarData.size() >= plane * 4) {
             SDL_LockSurface(surf);
-            uint32_t* pixels = static_cast<uint32_t*>(surf->pixels);
-            const uint32_t keyPixel = SDL_MapRGBA(surf->format, key.r, key.g, key.b, 255);
-            const uint32_t clear = SDL_MapRGBA(surf->format, key.r, key.g, key.b, 0);
-            for (int i = 0; i < entry.width * entry.height; i++) {
-                if (pixels[i] == keyPixel) pixels[i] = clear;
+            for (int y = 0; y < entry.height; y++) {
+                uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(surf->pixels) + y * surf->pitch);
+                for (int x = 0; x < entry.width; x++) {
+                    const size_t at = static_cast<size_t>(y * (entry.width / 8) + x / 8);
+                    const uint8_t bit = static_cast<uint8_t>(0x80 >> (x % 8));
+                    if (!((planarData[at] | planarData[at + plane] | planarData[at + 2 * plane] |
+                           planarData[at + 3 * plane]) & bit)) {
+                        row[x] &= ~surf->format->Amask;
+                    }
+                }
             }
             SDL_UnlockSurface(surf);
             bitmap->UpdateFromSurface();
@@ -641,6 +704,203 @@ std::unique_ptr<Bitmap> AssetManager::DecodeDosSprite(byte_vector& libData,
     }
 
     return bitmap;
+}
+
+void AssetManager::InitDosArt() {
+    SrLibSetDosArt(SrDosArt::Off);
+    srrace::SetSr2Dos(false);
+    if (!dos || (game != SrGame::SR1 && game != SrGame::SR2)) return;
+    const bool sr2 = game == SrGame::SR2;
+    const char* zipName = sr2 ? "sr2pc.zip" : "sr1pc.zip";
+    auto load = [&](const std::string& name) {
+        return LoadDosDataFile(gameBasePath / name, gameBasePath / zipName, (sr2 ? "" : "SR1/") + name, "DOS art");
+    };
+    dosLib1 = load("LIB1");
+    dosLib2 = load("LIB2");
+    dosLib3 = sr2 ? load("LIB3") : byte_vector{};
+    dosHotData = load(sr2 ? "SR2_DATA" : "HOT_DATA");
+    dosSr2Shp = sr2 ? load("SR2_SHP") : byte_vector{};
+    if (dosLib1.empty() || dosLib2.empty() || dosHotData.empty() || (sr2 && dosLib3.empty())) {
+        LOG_WARN("DOS graphics need %s, using the Amiga art", zipName);
+        return;
+    }
+    dosLib1Entries = bp.ReadEntriesDOS(dosLib1, sr2);
+    dosLib2Entries = bp.ReadEntriesDOS(dosLib2, sr2);
+    if (sr2) dosLib3Entries = bp.ReadEntriesDOS(dosLib3, true);
+    // Street Rod's cars in Street Rod 2 take Street Rod's DOS art.
+    sr1DosLib2.clear();
+    sr1DosHotData.clear();
+    if (sr2 && DosAvailable(gameBasePath, SrGame::SR1)) {
+        auto loadSr1 = [&](const std::string& name) {
+            return LoadDosDataFile(gameBasePath / name, gameBasePath / "sr1pc.zip", "SR1/" + name, "Street Rod DOS cars");
+        };
+        sr1DosLib2 = loadSr1("LIB2");
+        sr1DosHotData = loadSr1("HOT_DATA");
+        if (!sr1DosLib2.empty()) sr1DosLib2Entries = bp.ReadEntriesDOS(sr1DosLib2, false);
+    }
+    // The audio set-up has SR1's SR.EXE unpacked unless audio is off; an SR2 run needs its own.
+    if (sr2 || dosSrExeUnpacked_vec.empty()) {
+        const byte_vector packed = load("SR.EXE");
+        exepack::UnpackExeResult unpacked = exepack::unpack_exepack_to_exe_bytes(packed.data(), packed.size());
+        if (unpacked.ok()) dosSrExeUnpacked_vec = std::move(unpacked.exe_bytes);
+    }
+    SrLibSetDosArt(sr2 ? SrDosArt::Sr2 : SrDosArt::Sr1);
+    srrace::SetSr2Dos(sr2);
+    if (SFont_Font* dosFont = sr2 ? LoadDosFontFromExe(dosSrExeUnpacked_vec, 0x26E6, 6)
+                                  : LoadDosFontFromExe(dosSrExeUnpacked_vec)) {
+        if (mainFont) {
+            SDL_FreeSurface(mainFont->Surface);
+            free(mainFont);
+        }
+        mainFont = dosFont;
+    }
+    LOG_INFO("DOS art: LIB1 %d, LIB2 %d, LIB3 %d pictures", dosLib1Entries.first, dosLib2Entries.first,
+             sr2 ? dosLib3Entries.first : 0);
+}
+
+// nullptr when the asset has no DOS picture.
+Bitmap* AssetManager::GetDosArt(const Asset& asset) {
+    const int key = static_cast<int>(asset.game) * 1000 + asset.id;
+    auto cached = dosArtCache.find(key);
+    if (cached != dosArtCache.end()) return cached->second.get();
+
+    const bool sr2 = asset.game == SrGame::SR2;
+    int pic = sr2 ? DosSr2PictureForAmiga(asset.id)
+                  : SrLibDosSr2() ? DosSr2PictureForSr1Screen(asset.id) : DosSr1PictureForAmiga(asset.id);
+    // Street Rod 2's DOS version: Street Rod's cars and drivers, with Street Rod's DOS LIB2.
+    bool sr1Lib = false;
+    if (pic < 0 && !sr2 && SrLibDosSr2() && HasSr1DosCars()) {
+        pic = DosSr1PictureForAmiga(asset.id);
+        sr1Lib = pic / 1000 == 1;
+        if (!sr1Lib) pic = -1;
+    }
+    if (pic < 0) return nullptr;
+    const int index = pic % 1000;
+    auto [data, entries] = DosLib(pic, sr1Lib);
+    const bool sheet = bp.GetAssetType(SrLibFileAmigaLibP, asset.id, asset.game) == LibAssetSpritesheet;
+    // The hall of fame has a palette of its own.
+    const Palette hall = DosPaletteFromRegisters({9, 1, 8, 0, 15, 7, 11, 3, 14, 2, 4, 12, 13, 10, 6, 14});
+    auto bitmap = DecodeDosSprite(data, entries, index, nullptr, sheet, DOS_CAR_SHADE_DARK, DOS_CAR_SHADE_LIGHT,
+                                  SrLibDosSr2() && pic == 1209 ? &hall : nullptr);
+    if (!bitmap) return nullptr;
+    const DOSBitmapEntry_t& entry = entries.second[index];
+    bitmap->SetDimensions(entry.width, entry.height);
+    if (sheet) {
+        std::pair<int, int> grid = bp.GetSpritesheetInfo(SrLibFileAmigaLibP, asset.id, asset.game);
+        if (grid.first > 0 && grid.second > 0) {
+            static_cast<AnimatedBitmap*>(bitmap.get())->SetGrid(grid.first, grid.second);
+        }
+    }
+    Bitmap* raw = bitmap.get();
+    dosArtCache[key] = std::move(bitmap);
+    return raw;
+}
+
+byte_vector AssetManager::ReadDosExe(uint16_t seg, uint16_t off, size_t n) const {
+    return DosExeRead(dosSrExeUnpacked_vec, seg, off, n);
+}
+
+Bitmap* AssetManager::GetDosLib2Sprite(int index, const std::vector<uint16_t>& carPalette, bool sr1Lib) {
+    auto& cache = sr1Lib ? sr1DosLib2Cache : dosLib2Cache;
+    AssetPaletteKey key{index, carPalette.empty() ? 0 : hashPalette(carPalette)};
+    auto cached = cache.find(key);
+    if (cached != cache.end()) return cached->second.get();
+
+    auto [data, entries] = DosLib(HOT_DATA_SPRITE_BASE + index, sr1Lib);
+    auto bitmap = DecodeDosSprite(data, entries, index, carPalette.empty() ? nullptr : &carPalette);
+    if (!bitmap) return nullptr;
+    const DOSBitmapEntry_t& entry = entries.second[index];
+    bitmap->SetDimensions(entry.width, entry.height);
+    Bitmap* raw = bitmap.get();
+    cache[key] = std::move(bitmap);
+    return raw;
+}
+
+AssetManager::DosLibRef AssetManager::DosLib(int pic, bool sr1Lib) {
+    const int lib = pic / 1000;
+    if (lib == 0) return {dosLib1, dosLib1Entries};
+    if (lib == 1) return sr1Lib ? DosLibRef{sr1DosLib2, sr1DosLib2Entries} : DosLibRef{dosLib2, dosLib2Entries};
+    return {dosLib3, dosLib3Entries};
+}
+
+std::unique_ptr<Bitmap> AssetManager::DecodeDosPicture(int pic, const std::vector<uint16_t>& carPalette,
+                                                       int darkEntry, int lightEntry, bool sr1Lib) {
+    auto [data, entries] = DosLib(pic, sr1Lib);
+    const int index = pic % 1000;
+    auto bitmap = DecodeDosSprite(data, entries, index, &carPalette, false, darkEntry, lightEntry);
+    if (bitmap) bitmap->SetDimensions(entries.second[index].width, entries.second[index].height);
+    return bitmap;
+}
+
+std::vector<uint8_t> AssetManager::DosPictureIndices(int pic, int* w, int* h) {
+    auto [data, entries] = DosLib(pic);
+    const int index = pic % 1000;
+    if (index < 0 || index >= entries.first) return {};
+    const DOSBitmapEntry_t& e = entries.second[index];
+    const std::vector<uint8_t> planes = bp.ReadImageDOS(data, e, index, entries.first);
+    const size_t plane = static_cast<size_t>(e.width / 8 * e.height);
+    if (planes.size() < plane * 4) return {};
+    std::vector<uint8_t> out(static_cast<size_t>(e.width * e.height));
+    for (int y = 0; y < e.height; y++) {
+        for (int x = 0; x < e.width; x++) {
+            const size_t at = static_cast<size_t>(y * (e.width / 8) + x / 8);
+            const int bit = 7 - x % 8;
+            uint8_t v = 0;
+            for (int p = 0; p < 4; p++) v |= static_cast<uint8_t>(((planes[at + p * plane] >> bit) & 1) << p);
+            out[static_cast<size_t>(y * e.width + x)] = v;
+        }
+    }
+    *w = e.width;
+    *h = e.height;
+    return out;
+}
+
+std::unique_ptr<Bitmap> AssetManager::DecodeDosLib1(int index, const Palette* palette) {
+    auto bitmap = DecodeDosSprite(dosLib1, dosLib1Entries, index, nullptr, false, DOS_CAR_SHADE_DARK,
+                                  DOS_CAR_SHADE_LIGHT, palette);
+    if (bitmap) bitmap->SetDimensions(dosLib1Entries.second[index].width, dosLib1Entries.second[index].height);
+    return bitmap;
+}
+
+Bitmap* AssetManager::GetDosLib2Masked(int index, int maskIndex) {
+    auto cached = dosMaskedCache.find({index, maskIndex});
+    if (cached != dosMaskedCache.end()) return cached->second.get();
+    if (maskIndex < 0 || maskIndex >= dosLib2Entries.first) return nullptr;
+
+    auto bitmap = DecodeDosSprite(dosLib2, dosLib2Entries, index);
+    if (!bitmap) return nullptr;
+    const DOSBitmapEntry_t& mask = dosLib2Entries.second[maskIndex];
+    const std::vector<bool> front = GetDosLib2MaskFront(maskIndex);
+    SDL_Surface* surf = bitmap->GetSurface();
+    SDL_LockSurface(surf);
+    for (int y = 0; y < std::min<int>(surf->h, mask.height); y++) {
+        Uint32* row = reinterpret_cast<Uint32*>(static_cast<Uint8*>(surf->pixels) + y * surf->pitch);
+        for (int x = 0; x < std::min<int>(surf->w, mask.width); x++) {
+            if (!front[y * mask.width + x]) row[x] &= ~surf->format->Amask;
+        }
+    }
+    SDL_UnlockSurface(surf);
+    bitmap->UpdateFromSurface();
+    const DOSBitmapEntry_t& entry = dosLib2Entries.second[index];
+    bitmap->SetDimensions(entry.width, entry.height);
+    Bitmap* raw = bitmap.get();
+    dosMaskedCache[{index, maskIndex}] = std::move(bitmap);
+    return raw;
+}
+
+std::vector<bool> AssetManager::GetDosLib2MaskFront(int maskIndex) {
+    if (maskIndex < 0 || maskIndex >= dosLib2Entries.first) return {};
+    const DOSBitmapEntry_t& mask = dosLib2Entries.second[maskIndex];
+    const std::vector<uint8_t> planes = bp.ReadImageDOS(dosLib2, mask, maskIndex, dosLib2Entries.first);
+    const int rowBytes = mask.width / 8;
+    std::vector<bool> front(static_cast<size_t>(mask.width * mask.height), false);
+    for (int y = 0; y < mask.height; y++) {
+        for (int x = 0; x < mask.width; x++) {
+            const size_t at = static_cast<size_t>(y * rowBytes + x / 8);
+            front[y * mask.width + x] = at < planes.size() && !(planes[at] >> (7 - x % 8) & 1);
+        }
+    }
+    return front;
 }
 
 void AssetManager::InitDosAssets() {
@@ -739,7 +999,12 @@ const std::pair<int, std::vector<DOSBitmapEntry_t>>& AssetManager::GetCarSetImag
 bool AssetManager::IsCarSetEnabled(int carSet) const {
     if (carSet < 0 || carSet >= (int)carSets.size()) return false;
     if (CarSetIsOwnGame(GetCarSetDefs()[carSet], game)) return true;
-    return carSets[carSet].enabled && HasCarSetData(carSet);
+    return carSets[carSet].enabled && HasCarSetData(carSet) && CarSetUsable(carSet);
+}
+
+bool AssetManager::CarSetUsable(int carSet) const {
+    const CarSetDef& def = GetCarSetDefs()[carSet];
+    return !(SrLibDosSr2() && def.art == CarSetArt::AmigaLibP && def.game == SrGame::SR1 && !HasSr1DosCars());
 }
 
 void AssetManager::SetCarSetEnabled(int carSet, bool enabled) {
@@ -867,6 +1132,15 @@ bool AssetManager::GameAvailable(const fs::path& path, SrGame which) {
     return fs::exists(zip) && ZipContainsFile(zip, disk1) && ZipContainsFile(zip, disk2);
 }
 
+bool AssetManager::DosAvailable(const fs::path& path, SrGame which) {
+    if (!GameAvailable(path, which)) return false;
+    const bool sr2 = which == SrGame::SR2;
+    const char* data = sr2 ? "SR2_DATA" : "HOT_DATA";
+    if (fs::exists(path / "LIB1") && fs::exists(path / data)) return true;
+    const fs::path zip = path / (sr2 ? "sr2pc.zip" : "sr1pc.zip");
+    return fs::exists(zip) && ZipContainsFile(zip, std::string(sr2 ? "" : "SR1/") + data);
+}
+
 bool AssetManager::ValidateGamePath(const fs::path& path) {
     // Either game is playable on its own, so one of them is enough.
     for (SrGame g : {SrGame::SR1, SrGame::SR2}) {
@@ -977,7 +1251,14 @@ void AssetManager::SaveGamePath(const fs::path& path) {
     WriteConfigFile(kv);
 }
 
-static AudioManager::MusicSource DefaultMusicSource(AudioManager* am) {
+// Audio sources are per version: SR1 DOS defaults to the PC speaker, SR2 DOS to AdLib.
+static std::string AudioKey(SrGame game, bool dos, const char* key) {
+    return std::string(SrGameSaveKey(game)) + (dos ? "_dos." : "_amiga.") + key;
+}
+
+static AudioManager::MusicSource DefaultMusicSource(AudioManager* am, SrGame game, bool dos) {
+    if (dos && game == SrGame::SR2 && am->HasAdlibMusic()) return AudioManager::MusicSource::ADLIB;
+    if (dos && am->HasPCSpeaker()) return AudioManager::MusicSource::DOS;
     if (am->HasAmigaMusic()) return AudioManager::MusicSource::AMIGA;
     if (am->HasPCSpeaker())  return AudioManager::MusicSource::DOS;
     if (am->HasAdlibMusic()) return AudioManager::MusicSource::ADLIB;
@@ -985,12 +1266,12 @@ static AudioManager::MusicSource DefaultMusicSource(AudioManager* am) {
     return AudioManager::MusicSource::NONE;
 }
 
-static AudioManager::MusicSource ParseMusicSource(const std::string& s, AudioManager* am) {
+static AudioManager::MusicSource ParseMusicSource(const std::string& s, AudioManager* am, SrGame game, bool dos) {
     if (s == "amiga" && am->HasAmigaMusic()) return AudioManager::MusicSource::AMIGA;
     if (s == "dos"   && am->HasPCSpeaker())  return AudioManager::MusicSource::DOS;
     if (s == "adlib" && am->HasAdlibMusic()) return AudioManager::MusicSource::ADLIB;
     if (s == "c64"   && am->HasC64Music())   return AudioManager::MusicSource::C64;
-    return DefaultMusicSource(am);
+    return DefaultMusicSource(am, game, dos);
 }
 
 // config.txt's `engine_source`: "amiga" for Street Rod's looped sample, "adlib"
@@ -1000,6 +1281,33 @@ static AudioManager::EngineSource ParseEngineSource(const std::string& s) {
     if (s == "pcspeaker") return AudioManager::EngineSource::PCSPEAKER;
     if (s == "c64") return AudioManager::EngineSource::C64;
     return AudioManager::EngineSource::AMIGA;
+}
+
+static AudioManager::SfxSource ParseSfxSource(const std::string& s) {
+    if (s == "pcspeaker") return AudioManager::SfxSource::PCSPEAKER;
+    if (s == "adlib") return AudioManager::SfxSource::ADLIB;
+    if (s == "c64") return AudioManager::SfxSource::C64;
+    return AudioManager::SfxSource::AMIGA;
+}
+
+// Effects and engine default to the version's own device.
+static std::string DefaultDeviceName(AudioManager* am, SrGame game, bool dos) {
+    if (!dos) return "amiga";
+    return game == SrGame::SR2 && am->HasAdlibSfx() ? "adlib" : "pcspeaker";
+}
+
+static void ApplyAudioSources(AudioManager* am, const std::map<std::string, std::string>& kv, SrGame game,
+                              bool dos, bool skipIntro) {
+    auto get = [&](const char* key) {
+        auto it = kv.find(AudioKey(game, dos, key));
+        return it != kv.end() ? it->second : std::string();
+    };
+    const std::string device = DefaultDeviceName(am, game, dos);
+    const std::string engine = get("engine_source");
+    const std::string sfx = get("sfx_source");
+    am->SetMusicSource(ParseMusicSource(get("music_source"), am, game, dos), skipIntro);
+    am->SetEngineSource(ParseEngineSource(engine.empty() ? device : engine));
+    am->SetSfxSource(ParseSfxSource(sfx.empty() ? device : sfx));
 }
 
 static std::string EngineSourceName(AudioManager::EngineSource src) {
@@ -1025,7 +1333,7 @@ void AssetManager::LoadSettings() {
     auto kv = ReadConfigFile();
     if (kv.empty()) {
         // The intro starts the music itself, partway in.
-        if (audioManager) audioManager->SetMusicSource(DefaultMusicSource(audioManager), skipIntro);
+        if (audioManager) ApplyAudioSources(audioManager, kv, game, dos, skipIntro);
         return;
     }
     try {
@@ -1081,23 +1389,7 @@ void AssetManager::LoadSettings() {
             if (it != kv.end()) audioManager->SetMusicVolume(std::stoi(it->second));
             it = kv.find("music_muted");
             if (it != kv.end()) audioManager->SetMusicMuted(std::stoi(it->second) != 0);
-            it = kv.find("music_source");
-            AudioManager::MusicSource src = (it != kv.end())
-                ? ParseMusicSource(it->second, audioManager)
-                : DefaultMusicSource(audioManager);
-            audioManager->SetMusicSource(src, skipIntro);
-            it = kv.find("engine_source");
-            if (it != kv.end()) {
-                audioManager->SetEngineSource(ParseEngineSource(it->second));
-            }
-            it = kv.find("sfx_source");
-            if (it != kv.end() && it->second == "pcspeaker") {
-                audioManager->SetSfxSource(AudioManager::SfxSource::PCSPEAKER);
-            } else if (it != kv.end() && it->second == "adlib") {
-                audioManager->SetSfxSource(AudioManager::SfxSource::ADLIB);
-            } else if (it != kv.end() && it->second == "c64") {
-                audioManager->SetSfxSource(AudioManager::SfxSource::C64);
-            }
+            ApplyAudioSources(audioManager, kv, game, dos, skipIntro);
         }
     } catch (...) {}
 }
@@ -1121,9 +1413,10 @@ void AssetManager::SaveSettings() {
         kv["sfx_volume"]    = std::to_string(audioManager->GetSfxVolume());
         kv["music_volume"]  = std::to_string(audioManager->GetMusicVolume());
         kv["music_muted"]   = audioManager->IsMusicMuted() ? "1" : "0";
-        kv["music_source"]  = MusicSourceName(audioManager->GetMusicSource());
-        kv["engine_source"] = EngineSourceName(audioManager->GetEngineSource());
-        kv["sfx_source"]    = audioManager->GetSfxSource() == AudioManager::SfxSource::PCSPEAKER ? "pcspeaker"
+        for (const char* old : {"music_source", "engine_source", "sfx_source"}) kv.erase(old);
+        kv[AudioKey(game, dos, "music_source")]  = MusicSourceName(audioManager->GetMusicSource());
+        kv[AudioKey(game, dos, "engine_source")] = EngineSourceName(audioManager->GetEngineSource());
+        kv[AudioKey(game, dos, "sfx_source")]    = audioManager->GetSfxSource() == AudioManager::SfxSource::PCSPEAKER ? "pcspeaker"
                             : audioManager->GetSfxSource() == AudioManager::SfxSource::ADLIB   ? "adlib"
                             : audioManager->GetSfxSource() == AudioManager::SfxSource::C64     ? "c64"
                                                                                                 : "amiga";

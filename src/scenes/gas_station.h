@@ -50,6 +50,11 @@ class GasStation : public CarScene {
     // maskedBackgroundNoHandle; 306 is unused, being identical to the background.
     Bitmap* pumpNoHandle = nullptr;
     Bitmap* pumpSideMask = nullptr;         // asset 339
+    // DOS: the pump post in front of the car, with and without the nozzle, and the standing attendant sheet.
+    Bitmap* dosPumpOn = nullptr;
+    Bitmap* dosPumpOff = nullptr;
+    Bitmap* dosAttendant = nullptr;
+    void UpdateDosZones();
     static constexpr SDL_Point PUMP_POS = {56, 114};
     static constexpr SDL_Point PUMP_SIZE = {24, 62};
     // Owned by `bubbles`; kept here to trigger without indexing into it.
@@ -71,8 +76,13 @@ class GasStation : public CarScene {
     static constexpr int SR2_TANK_CAP = 200;
     static constexpr int SR2_PREMIUM_PER_TICK = 40;
     static constexpr int SR2_REGULAR_PER_TICK = 30;
+    static constexpr int SR2_DOS_PREMIUM_PER_TICK = 20;
+    static constexpr int SR2_DOS_REGULAR_PER_TICK = 15;
+    // The DOS attendant: with the regular nozzle in your hand, else the high octane one.
+    static constexpr int SR2_DOS_ATTENDANT_REGULAR_PER_TICK = 16;
+    static constexpr int SR2_DOS_ATTENDANT_PREMIUM_PER_TICK = 12;
     static constexpr double SR2_IDLE_TIMEOUT_SEC = 15 * LOOP_ITERATION_SEC;
-    int sr2PerTick = SR2_PREMIUM_PER_TICK;   // the original starts on 0x28 and the jockey uses whatever is set
+    int sr2PerTick = SR2_PREMIUM_PER_TICK;   // the original starts on 0x28 and the attendant uses whatever is set
     bool TankFull(const Car* car) const;
 
     static constexpr double LEAVE_DELAY_SEC = 1.0;  // beat between handle back on and driving off

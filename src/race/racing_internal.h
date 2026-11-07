@@ -35,15 +35,23 @@ inline constexpr SDL_Rect kAqueductMirrorClip = {0xf2, 0x16 - kViewOffsetY, 0x13
 inline constexpr int kRoadCenterLat = 2400;
 
 inline constexpr SDL_Color kSkyColor = {0, 0, 0, 255};
-inline constexpr SDL_Color kTownWallGrey = {0x99, 0x99, 0x99, 255};
-inline constexpr SDL_Color kTownWallDark = {0x33, 0x33, 0x33, 255};
-inline constexpr SDL_Color kTownUpper = {0xEE, 0xEE, 0xEE, 255};
-inline constexpr SDL_Color kGrassA = {0, 112, 0, 255};
-inline constexpr SDL_Color kRoadA = {0, 0, 0, 255};
 inline constexpr SDL_Color kDashWhite = {235, 235, 235, 255};
 inline constexpr SDL_Color kDashYellow = {235, 215, 40, 255};
-inline constexpr SDL_Color kCurbGray = {170, 170, 170, 255};
 inline constexpr SDL_Color kArchColor = {180, 32, 32, 255};
+
+// The Amiga colour, or with the DOS art the DOS pen.
+inline SDL_Color RaceColor(SDL_Color amiga, int dosPen) {
+    // SR2.EXE's race pens and palette are SR1's.
+    if (!SrLibDos()) return amiga;
+    const SrLibColor& c = DOS_PALETTE[dosPen];
+    return {c.r, c.g, c.b, 255};
+}
+inline SDL_Color GrassColor() { return RaceColor({0, 112, 0, 255}, 9); }
+inline SDL_Color RoadColor() { return RaceColor({0, 0, 0, 255}, 1); }
+inline SDL_Color CurbColor() { return RaceColor({170, 170, 170, 255}, 4); }
+inline SDL_Color TownWallGreyColor() { return RaceColor({0x99, 0x99, 0x99, 255}, 3); }
+inline SDL_Color TownWallDarkColor() { return RaceColor({0x33, 0x33, 0x33, 255}, 2); }
+inline SDL_Color TownUpperColor() { return RaceColor({0xEE, 0xEE, 0xEE, 255}, 4); }
 
 // Rendering stays at GAME_FPS and samples the sim, which steps at the race speed setting.
 inline float StepSeconds() {

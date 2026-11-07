@@ -20,3 +20,7 @@ constexpr char MAIN_FONT_SCROLL_BOTTOM = '\x5E'; // '^' double down arrow: jump 
 
 // nullptr if the font data is missing or bad; keep the existing font then.
 SFont_Font* LoadMainFontFromExe(const std::vector<uint8_t>& srExeData, bool sr2 = false);
+
+// The DOS font in SR.EXE at seg:off: 91 glyphs from 0x20 of {u8 advance, u8 rows[8]}, MSB left.
+// nullptr if the exe is missing or too short.
+SFont_Font* LoadDosFontFromExe(const std::vector<uint8_t>& unpackedExe, uint16_t seg = 0x0E9F, uint16_t off = 0);

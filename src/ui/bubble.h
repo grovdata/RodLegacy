@@ -35,6 +35,7 @@ class Bubble: public IDrawable {
         ~Bubble();
         virtual void Draw() override;
         virtual void SetVisible(bool visible) override;
+        bool IsVisible() const { return visible; }
         void SetText(std::string text) { UpdateText(text); }
         void SetText(std::string text, BubbleStyle style) { ApplyStyle(style); UpdateText(text); }
 };

@@ -7,6 +7,7 @@
 #include "car/car_builder.h"
 #include "car/part.h"
 #include "car/engine_part.h"
+#include "race/race_sim.h"
 #include "gfx/animated_bitmap.h"
 #include "car/carbitmap.h"
 #include "parsers/carcolor.h"
@@ -14,11 +15,18 @@
 #include "scenes/scene_layout.h"
 #include "embedded_resources.h"
 #include "ui/bubble.h"
+#include "dialogs/dos_ui.h"
+#include "ui/hud.h"
 
 const std::string autoParts = "------------ PARTS ------------";
 const std::string usedCars = "---------- USED CARS ----------";
 
 namespace {
+
+// DOS paints a bought car random(5), never grey.
+StandardCarColor BoughtCarPaint() {
+    return static_cast<StandardCarColor>(RandomEngine()() % (g_dosPaints ? 5 : CarColorCount));
+}
 
 PartCatalogEntry Engine(CarVendor_t v, CarEngine_t t) {
     PartCatalogEntry e{}; e.category = PartCategory::Engine; e.vendor = v; e.engineType = t; return e;
@@ -174,10 +182,8 @@ const PartCatalogEntry kSr2PartCatalog[64] = {
 const PartCatalogEntry* PartCatalog() { return state.GetAssets().GetGame() == SrGame::SR2 ? kSr2PartCatalog : kPartCatalog; }
 int PartCatalogCount() { return state.GetAssets().GetGame() == SrGame::SR2 ? 64 : 40; }
 
-// The side-page art is a flat 240,240,240, so the ads column matches it.
-constexpr Uint8 kPaperR = 240;
-constexpr Uint8 kPaperG = 240;
-constexpr Uint8 kPaperB = 240;
+// The ads column matches the side-page art.
+Uint8 PaperShade() { return SrLibDos() ? 255 : 240; }
 
 // The five front pages, in lib.p order.
 constexpr AmigaLibAsset kHeadlineAssets[] = {
@@ -273,6 +279,15 @@ void Newspaper::ResetToFrontPage() {
     smoothScrollOffset = 0;
     if (IsSr2()) {
         headlineIndex = std::min(GameClock::DayNumber(state.GetElapsedTicks()) / 7, HeadlineCount() - 1);
+    } else if (state.GetAssets().IsDos()) {
+        // DOS: a new front page once a game day, rand(5), rolled once more if it repeats the last.
+        const int day = GameClock::DayNumber(state.GetElapsedTicks());
+        if (day != headlineDay) {
+            headlineDay = day;
+            int pick = static_cast<int>(RandomEngine()() % kHeadlineCount);
+            if (pick == headlineIndex) pick = static_cast<int>(RandomEngine()() % kHeadlineCount);
+            headlineIndex = pick;
+        }
     } else {
         // The original's choice of SR1 front page is unconfirmed; this walks them in order.
         headlineIndex = (headlineIndex + 1) % HeadlineCount();
@@ -308,9 +323,15 @@ void Newspaper::InitPageOne() {
     SetHeadline(HeadlineAsset(0));
 
     uint32_t dateColor = SDL_MapRGB(surface->format, 32, 32, 32);
-    date.Init(state.GetAssets().GetMainFont(), 0, 120, dateColor);
+    // DOS: left-aligned.
+    date.Init(state.GetAssets().GetMainFont(), SrLibDos() ? 0x61 : 0, SrLibDos() ? 0x79 : 120, dateColor);
     lastDateText = state.GetGameDateString();
-    date.SetText("  " + lastDateText + "  ", true, GAME_WIDTH);
+    SetDateText();
+}
+
+void Newspaper::SetDateText() {
+    if (SrLibDos()) date.SetText(lastDateText);
+    else date.SetText("  " + lastDateText + "  ", true, GAME_WIDTH);
 }
 
 // The headline assets are finished 320x54 newsprint slabs, both columns included.
@@ -319,6 +340,14 @@ void Newspaper::SetHeadline(int asset) {
         {LibAssetRegular, SrLibFileAmigaLibP, asset, IsSr2() ? SrGame::SR2 : SrGame::SR1});
     headline.SetPosition(0, 136);
     headline.SetVisible(true);
+    // DOS Street Rod 2's headlines are 31 tall; a strip fills the page below them.
+    if (SrLibDosSr2()) {
+        if (Bitmap* strip = state.GetAssets().GetDosLib2Sprite(188)) {
+            headlineStrip = *strip;
+            headlineStrip.SetPosition(0, 0xA7);
+            headlineStrip.SetVisible(true);
+        }
+    }
 }
 
 void Newspaper::RefreshClassifieds() {
@@ -341,6 +370,15 @@ void Newspaper::LoadClassifiedsData() {
         int carAssetId = specModelIndex[spec];
         if (carAssetId < 0) continue;  // The King's slot, not for sale
         CarMetadata_t metadata = state.carData.GetCarMetadata(carAssetId);
+        // DOS Street Rod asks $475 for the 1949 Chevrolet Styleline, the Amiga's $575.
+        if (state.GetAssets().IsDos() && state.GetAssets().GetGame() == SrGame::SR1 &&
+            carAssetId == CHEVROLET_STYLELINE_2DR_1949_BODY && metadata.classified.price == 575) {
+            metadata.classified.price = 475;
+            dosStylelineAd = metadata.classified.adText ? metadata.classified.adText : "";
+            const size_t at = dosStylelineAd.find("$575");
+            if (at != std::string::npos) dosStylelineAd.replace(at, 4, "$475");
+            metadata.classified.adText = dosStylelineAd.data();
+        }
 
         if (metadata.classified.carName && strlen(metadata.classified.carName) > 0) {
             std::string adText = metadata.classified.adText ? metadata.classified.adText : "No description";
@@ -377,7 +415,7 @@ void Newspaper::InitPageAds() {
     SDL_Rect textAreaRect = {64, 0, 192, 190};
 
     adsArea = Bitmap(textAreaRect.w, textAreaRect.h, 32);
-    SDL_FillRect(adsArea.GetSurface(), NULL, SDL_MapRGBA(adsArea.GetSurface()->format, kPaperR, kPaperG, kPaperB, 255));
+    SDL_FillRect(adsArea.GetSurface(), NULL, SDL_MapRGBA(adsArea.GetSurface()->format, PaperShade(), PaperShade(), PaperShade(), 255));
     adsArea.UpdateFromSurface();
     adsArea.SetPosition(textAreaRect.x, textAreaRect.y);
     adsArea.SetVisible(false);
@@ -441,6 +479,7 @@ void Newspaper::DrawScene() {
     exit.Draw();
 
     headline.Draw();
+    headlineStrip.Draw();
     date.Draw();
 
     previous.Draw();
@@ -510,6 +549,7 @@ void Newspaper::Update() {
 
     background->SetVisible(currentPage == 0);
     headline.SetVisible(currentPage == 0);
+    headlineStrip.SetVisible(currentPage == 0 && SrLibDosSr2());
     date.SetVisible(currentPage == 0);
     previous.SetVisible(currentPage > 0);
     next.SetVisible(currentPage > 0);
@@ -537,7 +577,7 @@ void Newspaper::Update(Uint64 deltaTime) {
     std::string currentDateText = state.GetGameDateString();
     if (currentDateText != lastDateText) {
         lastDateText = currentDateText;
-        date.SetText("  " + lastDateText + "  ", true, GAME_WIDTH);
+        SetDateText();
     }
 }
 
@@ -562,6 +602,7 @@ void Newspaper::HandleAdClick(int adIndex) {
             return;
         }
         selectedCarIndex = adPos.adIndex;
+        seeItColor = -1;
         ShowCarPurchaseDialog(adPos.adIndex);
     } else {
         if (adPos.adIndex < 0 || adPos.adIndex >= (int)partMetadata.size()) {
@@ -596,7 +637,7 @@ void Newspaper::CreateAllAdsSurface() {
         allAdsSurfaceHeight = 0;
         return;
     }
-    SDL_FillRect(surface, NULL, SDL_MapRGBA(surface->format, kPaperR, kPaperG, kPaperB, 255));
+    SDL_FillRect(surface, NULL, SDL_MapRGBA(surface->format, PaperShade(), PaperShade(), PaperShade(), 255));
 
     adPositions.clear();
 
@@ -841,7 +882,7 @@ void Newspaper::UpdateViewport() {
 
     adsViewport = {0, viewportY, 192, 190};
 
-    SDL_FillRect(adsAreaSurfacePtr, NULL, SDL_MapRGBA(adsAreaSurfacePtr->format, kPaperR, kPaperG, kPaperB, 255));
+    SDL_FillRect(adsAreaSurfacePtr, NULL, SDL_MapRGBA(adsAreaSurfacePtr->format, PaperShade(), PaperShade(), PaperShade(), 255));
 
         if (viewportY < allAdsSurfaceHeight) {
             SDL_Rect srcRect = adsViewport;
@@ -913,13 +954,14 @@ void Newspaper::ShowCarPurchaseDialog(int carIndex) {
     std::string priceText = "You want to buy it for $" + std::to_string(price) + " ?";
 
     std::vector<DialogTextConfig> texts = {
-        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, std::string(carName), {0x00, 0x00, 0x00, 0xFF}, true},
-        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, priceText, {0x00, 0x00, 0x00, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, std::string(carName), {0xFF, 0xFF, 0xFF, 0xFF}, true},
+        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, priceText, {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
 
     DialogConfig dialogConfig;
     dialogConfig.bounds = dialogRect;
     dialogConfig.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    dialogConfig.dosScheme = dosui::kGreen;
     dialogConfig.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     dialogConfig.texts = texts;
     dialogConfig.buttons = buttons;
@@ -943,6 +985,14 @@ void Newspaper::ShowCarPurchaseDialog(int carIndex) {
                     state.SetBankroll(state.GetBankroll() - price);
                     state.AdvanceTicks(600);
                     CarPtr boughtCar = state.GetClassifiedCars()[carIndex];
+                    if (seeItColor == -1) {
+                        boughtCar->SetColor(BoughtCarPaint());
+                    }
+                    // DOS Street Rod 2: a random ignition, rnd(9) - 5.
+                    if (state.GetAssets().IsDos() && state.GetAssets().GetGame() == SrGame::SR2) {
+                        boughtCar->SetSr2Tune(
+                            srrace::Sr2TuneFromDosIgnition(static_cast<int>(RandomEngine()() % 9) - 5));
+                    }
                     state.AddOwnedCar(boughtCar);
                     state.SetCurrentCar(boughtCar);
                     state.GetClassifiedCars()[carIndex] = nullptr;
@@ -992,13 +1042,14 @@ void Newspaper::ShowPartPurchaseDialog(int partIndex) {
     std::string priceText = "You want to buy it for $" + std::to_string(price) + " ?";
 
     std::vector<DialogTextConfig> texts = {
-        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, std::string(partName), {0x00, 0x00, 0x00, 0xFF}, true},
-        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, priceText, {0x00, 0x00, 0x00, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{38, 101, 248, 10}, std::string(partName), {0xFF, 0xFF, 0xFF, 0xFF}, true},
+        DialogTextConfig{SDL_Rect{38, 111, 248, 10}, priceText, {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
 
     DialogConfig dialogConfig;
     dialogConfig.bounds = dialogRect;
     dialogConfig.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    dialogConfig.dosScheme = dosui::kGreen;
     dialogConfig.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     dialogConfig.texts = texts;
     dialogConfig.buttons = buttons;
@@ -1105,6 +1156,11 @@ void Newspaper::ShowCarViewDialog(int carIndex) {
         return; // Already sold
     }
 
+    if (seeItColor == -1) {
+        seeItColor = static_cast<int>(BoughtCarPaint());
+        car->SetColor(static_cast<StandardCarColor>(seeItColor));
+    }
+
     CarModel model = car->GetModel();
     BitmapOffset_t offsets = model.offsets;
     std::vector<uint16_t> palette = GetStandardCarColor(car->GetColor());
@@ -1117,20 +1173,36 @@ void Newspaper::ShowCarViewDialog(int carIndex) {
     Bitmap* wheelBitmap = GetCarWheelFrame(model, car->GetWheelType(), 1,
                                            &wheelSrcRect, &wheelDrawSize);
 
-    SDL_Rect dialogRect = {0, 63, 320, 83};
+    // Amiga: one 320x82 box in the status bar's colours, car bottom 0x87. DOS (EGA): rows 0x41..0x86 in pen 3 over a
+    // status-coloured name band at 0x87, car bottom 0x86 on an 8 px grid.
+    const bool dos = SrLibDos();
+    const SDL_Rect dialogRect = dos ? SDL_Rect{0, 0x41, 320, 0x46} : SDL_Rect{0, 63, 320, 82};
+    const SDL_Color textColor = hud->GetFontColor();
+    const SDL_Color stripColor = hud->GetBackgroundColor();
 
     // Wheels go behind the body so its arches cut over them. Lower zOrder draws first.
+    const int kBandZ = -2;
+    const int kShadowZ = -1;
     const int kWheelZ = 0;
     const int kBodyZ = 1;
+    const int carBottom = dos ? 0x86 : 0x87;
 
     std::map<std::string, DialogBitmap> bitmaps;
+    if (dos) {
+        viewBand = std::make_unique<Bitmap>(320, 10, 32);
+        SDL_Surface* band = viewBand->GetSurface();
+        SDL_FillRect(band, nullptr, SDL_MapRGB(band->format, stripColor.r, stripColor.g, stripColor.b));
+        viewBand->UpdateFromSurface();
+        bitmaps["band"] = {viewBand.get(), {0, 0x87, 320, 10}, kBandZ};
+    }
     if (carBodyBitmap) {
         int carW = carBodyBitmap->GetSurface()->w;
         int carH = carBodyBitmap->GetSurface()->h;
-        int carX = (320 - carW) / 2;
-        int carY = 63 + 2;
+        int carX = dos ? ((320 - carW) / 2 + 4) & ~7 : ((20 - (carW + 12) / 16) / 2) * 16 + 2;
+        int carY = dos ? carBottom - carH + 1 : carBottom - carH - 1;
         bitmaps["car_body"] = {carBodyBitmap, {carX, carY, carW, carH}, kBodyZ};
 
+        int shadowY = carBottom - 5;
         // Frame 1 is the garage's still.
         if (wheelBitmap) {
             int rearWheelX = carX + offsets.offsetXRearTire;
@@ -1138,18 +1210,25 @@ void Newspaper::ShowCarViewDialog(int carIndex) {
             int wheelY = carY + offsets.offsetYTires;
             bitmaps["rear_wheel"] = {wheelBitmap, {rearWheelX, wheelY, wheelDrawSize.x, wheelDrawSize.y}, kWheelZ, wheelSrcRect};
             bitmaps["front_wheel"] = {wheelBitmap, {frontWheelX, wheelY, wheelDrawSize.x, wheelDrawSize.y}, kWheelZ, wheelSrcRect};
+            if (dos) shadowY = wheelY + wheelDrawSize.y - 3;  // as CarBitmap places it
         }
+        viewShadow = std::make_unique<CarShadow>(carW);
+        bitmaps["shadow"] = {viewShadow.get(), {carX, shadowY, carW, 4}, kShadowZ};
     }
 
-    int textY = 63 + 83 - 2 - SFont_TextHeight(state.GetAssets().GetMainFont());
     std::vector<DialogTextConfig> texts = {
-        DialogTextConfig{SDL_Rect{0, textY, 320, 10}, std::string(carName), {0x70, 0x60, 0x10, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{0, 0x88, 320, 10}, std::string(carName), textColor, true}
     };
 
+    // SR2 DOS fills with the paint's own pen, DS:4D1E[colour * 3 + 2], in the screen palette (DS:1DDA): only
+    // registers 6 and 7 take the paint, so pen 12 stays magenta and pen 8 blue. It shows through the windows.
+    static constexpr int kSr2SeeItPen[kDosPaintCount] = {5, 8, 2, 2, 12, 8};
+    SDL_Color bodyColor = dos ? dosui::Pen(3) : stripColor;
+    if (SrLibDosSr2() && car->GetColor() < kDosPaintCount) bodyColor = dosui::Pen(kSr2SeeItPen[car->GetColor()]);
     DialogConfig cfg;
     cfg.bounds = dialogRect;
-    cfg.backgroundColor = {0x30, 0x30, 0x30, 0xFF};
-    cfg.borderColor = {0x30, 0x30, 0x30, 0xFF};
+    cfg.backgroundColor = bodyColor;
+    cfg.borderColor = bodyColor;
     cfg.texts = texts;
     cfg.buttons = {};
     cfg.contentAreas = std::vector<SDL_Rect>{dialogRect};

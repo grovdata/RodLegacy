@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstring>
+#include "dialogs/dos_ui.h"
 
 extern "C" {
     #include "embedded_resources.h"
@@ -116,6 +117,58 @@ void ToggleFullScreen(SDL_Window* window, bool currentState) {
     video::Save();
 }
 
+// With 4:3 on the frame is drawn at 320x200 offscreen, blown up by whole pixels, then filtered the last bit to
+// 320x240, the "sharp bilinear" way, so rows stay even at any scale. Logical size follows the setting.
+class AspectFrame {
+public:
+    void Begin() {
+        const int h = video::ScreenHeight();
+        int lw = 0, lh = 0;
+        SDL_RenderGetLogicalSize(renderer, &lw, &lh);
+        if (lh != h) SDL_RenderSetLogicalSize(renderer, GAME_WIDTH, h);
+        if (h == GAME_HEIGHT) return;
+        if (!frame) {
+            frame.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
+                                          GAME_WIDTH, GAME_HEIGHT));
+        }
+        if (!frame) return;
+        SDL_SetRenderTarget(renderer, frame.get());
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        drawing = true;
+    }
+
+    void End() {
+        if (!drawing) return;
+        drawing = false;
+        SDL_SetRenderTarget(renderer, nullptr);
+        float sx = 1.0f, sy = 1.0f;
+        SDL_RenderGetScale(renderer, &sx, &sy);
+        const int kx = std::max(1, static_cast<int>(sx));
+        const int ky = std::max(1, static_cast<int>(sy * video::ScreenHeight() / GAME_HEIGHT));
+        if (!sharp || kx != sharpKx || ky != sharpKy) {
+            sharp.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET,
+                                          GAME_WIDTH * kx, GAME_HEIGHT * ky));
+            if (!sharp) return;
+            SDL_SetTextureScaleMode(sharp.get(), SDL_ScaleModeLinear);
+            sharpKx = kx;
+            sharpKy = ky;
+        }
+        SDL_SetRenderTarget(renderer, sharp.get());
+        SDL_RenderCopy(renderer, frame.get(), nullptr, nullptr);
+        SDL_SetRenderTarget(renderer, nullptr);
+        const SDL_Rect dst = {0, 0, GAME_WIDTH, video::ScreenHeight()};
+        SDL_RenderCopy(renderer, sharp.get(), nullptr, &dst);
+    }
+
+private:
+    sdl2::TexturePtr frame;
+    sdl2::TexturePtr sharp;
+    int sharpKx = 0;
+    int sharpKy = 0;
+    bool drawing = false;
+};
+
 void TakeScreenshot() {
     Uint64 currentTime = SDL_GetTicks64();
 
@@ -125,8 +178,9 @@ void TakeScreenshot() {
 
     lastScreenshotTime = currentTime;
 
+    // With 4:3 on this reads the 320x200 frame.
     int windowWidth, windowHeight;
-    SDL_GetWindowSize(win, &windowWidth, &windowHeight);
+    recorder::CaptureSize(renderer, &windowWidth, &windowHeight);
 
     sdl2::SurfacePtr surface(SDL_CreateRGBSurface(0, windowWidth, windowHeight, 32,
                                                0x00FF0000,
@@ -254,10 +308,11 @@ Dialog* QuitConfirmDialog(bool* open, bool* quit) {
         DialogConfig cfg;
         cfg.bounds = box;
         cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+        cfg.dosScheme = dosui::kMessage;
         cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
         cfg.contentAreas = std::vector<SDL_Rect>{box};
         cfg.font = state.GetAssets().GetMainFont();
-        cfg.texts = {DialogTextConfig{SDL_Rect{box.x, box.y + 6, box.w, 10}, "Really quit?", {0x00, 0x00, 0x00, 0xFF}, true}};
+        cfg.texts = {DialogTextConfig{SDL_Rect{box.x, box.y + 6, box.w, 10}, "Really quit?", {0xFF, 0xFF, 0xFF, 0xFF}, true}};
         ButtonConfig quitButton = {SDL_Rect{box.x + 8, box.y + 24, 66, 16}, "Quit", nullptr, true, 0};
         ButtonConfig forgetButton = {SDL_Rect{box.x + 86, box.y + 24, 66, 16}, "Forget it", nullptr, false, 1};
         forgetButton.cancelChoice = true;
@@ -312,6 +367,7 @@ int main(int argc, char* argv[]) {
     bool selfTestSave = false;
     SrGame game = SrGame::SR1;
     bool gameGiven = false;
+    bool dosArg = false;
     int scaleArg = 0;
     int fullscreenArg = -1;
     for (int i = 1; i < argc; i++) {
@@ -337,6 +393,8 @@ int main(int argc, char* argv[]) {
         } else if (strcmp(argv[i], "--sr1") == 0) {
             game = SrGame::SR1;
             gameGiven = true;
+        } else if (strcmp(argv[i], "--dos") == 0) {
+            dosArg = true;
         } else if (strcmp(argv[i], "--sr2") == 0) {
             game = SrGame::SR2;
             gameGiven = true;
@@ -357,6 +415,7 @@ int main(int argc, char* argv[]) {
             printf("  --selftest-save  Save/load round-trip check, then exit (0 = pass)\n");
             printf("  --sr1            Start Street Rod without asking\n");
             printf("  --sr2            Start Street Rod 2 without asking\n");
+            printf("  --dos            With --sr1 / --sr2: the DOS version\n");
             printf("  -config          Show setup screen\n");
             printf("  --version        Print version and exit\n");
             printf("  --help, -h       Show this help message\n");
@@ -365,6 +424,7 @@ int main(int argc, char* argv[]) {
     }
     LOG_INFO("Debug mode: %s", debugMode ? "ENABLED" : "DISABLED");
 
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO |
                  SDL_INIT_GAMECONTROLLER) != 0) {
         LOG_INFO("error initializing SDL: %s\n", SDL_GetError());
@@ -474,17 +534,27 @@ int main(int argc, char* argv[]) {
 
     const bool hasSr1 = AssetManager::GameAvailable(gamePath, SrGame::SR1);
     const bool hasSr2 = AssetManager::GameAvailable(gamePath, SrGame::SR2);
-    if (!gameGiven && !selfTestSave && hasSr1 && hasSr2) {
-        if (!RunGamePicker(renderer, &game)) {
+    std::vector<GameChoice> choices;
+    for (SrGame g : {SrGame::SR1, SrGame::SR2}) {
+        if (AssetManager::GameAvailable(gamePath, g)) choices.push_back({g, false});
+        if (AssetManager::DosAvailable(gamePath, g)) choices.push_back({g, true});
+    }
+    GameChoice picked = {game, dosArg};
+    if (!gameGiven && !selfTestSave && choices.size() > 1) {
+        if (!RunGamePicker(renderer, choices, &picked)) {
             SDL_DestroyRenderer(renderer);
             SDL_DestroyWindow(win);
             Mix_CloseAudio();
             SDL_Quit();
             return 0;
         }
-    } else if (game == SrGame::SR1 && !hasSr1 && hasSr2) {
-        game = SrGame::SR2;
+    } else if (picked.game == SrGame::SR1 && !hasSr1 && hasSr2) {
+        picked.game = SrGame::SR2;
     }
+    game = picked.game;
+    const bool dos = picked.dos && AssetManager::DosAvailable(gamePath, game);
+    LOG_INFO("Playing %s, %s version", SrGameGetFiles(game).displayName, dos ? "DOS" : "Amiga");
+    video::LoadAspect(dos);
 
     // After the setup screen and game picker, which draw on the renderer themselves.
     if (debugMode) {
@@ -493,7 +563,7 @@ int main(int argc, char* argv[]) {
 
     try {
         SDL_ShowCursor(SDL_DISABLE);
-        state.Init(debugMode, gamePath, muteAudio, game);
+        state.Init(debugMode, gamePath, muteAudio, game, dos);
         mouse.loadPointers(state.GetAssets().GetMousePointers());
         mouse.SetPointerType(SrLibAmigaSpriteAssetMousePointerHand);
         state.MoveToScene(state.GetAssets().GetSkipIntroRef() || selfTestSave
@@ -512,9 +582,10 @@ int main(int argc, char* argv[]) {
         // The dockspace decides where the game is drawn; mouse coordinates come from the viewport rect instead.
         LOG_INFO("Debug UI active - logical scaling left off, dockspace owns layout");
     } else {
-        SDL_RenderSetLogicalSize(renderer, GAME_WIDTH, GAME_HEIGHT);
-        LOG_INFO("Using upscaled window - logical size set to %dx%d", GAME_WIDTH, GAME_HEIGHT);
+        SDL_RenderSetLogicalSize(renderer, GAME_WIDTH, video::ScreenHeight());
+        LOG_INFO("Using upscaled window - logical size set to %dx%d", GAME_WIDTH, video::ScreenHeight());
     }
+    AspectFrame aspectFrame;
 
 
     SDL_Rect dest;
@@ -537,6 +608,8 @@ int main(int argc, char* argv[]) {
             }
             if (debugUi.Active()) {
                 RemapMouseToGameViewport(event, debugUi.GameViewportRect());
+            } else if (video::ScreenHeight() != GAME_HEIGHT) {
+                RemapMouseToGameViewport(event, {0, 0, GAME_WIDTH, video::ScreenHeight()});
             }
             gamepad.HandleEvent(event);
 
@@ -645,6 +718,8 @@ int main(int argc, char* argv[]) {
 
         if (!frozen) {
             scene->Update(delta);
+            // Don't count game time if window doesn't have focus
+            if (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) state.TickRealTime(std::min<Uint64>(delta, 250));
 
             if (AudioManager* am = state.GetAssets().GetAudioManager()) {
                 am->UpdateMusic();
@@ -655,6 +730,8 @@ int main(int argc, char* argv[]) {
         if (debugUi.Active()) {
             SDL_SetRenderTarget(renderer, debugUi.GameTexture());
             SDL_RenderClear(renderer);
+        } else {
+            aspectFrame.Begin();
         }
 
         scene->Draw();
@@ -682,6 +759,7 @@ int main(int argc, char* argv[]) {
             TakeScreenshot();
         }
         recorder::Frame(renderer);   // after the capture it draws its notice, so that stays out of the video
+        if (!debugUi.Active()) aspectFrame.End();   // after both captures, so they stay square
         SDL_RenderPresent(renderer);
 
         // Backup for when vsync is unavailable.

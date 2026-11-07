@@ -42,6 +42,7 @@ private:
     bool carSheet = false;
     Sr2EndScript script;
     std::vector<uint16_t> palette;
+    Palette dosColors;
     bool ready = false;
 
     Phase phase = Phase::Text;

@@ -127,3 +127,61 @@ Sr2BayLayout ComputeSr2BayLayout(int engineClass, int manifoldClass, int carbCla
     }
     return out;
 }
+
+namespace {
+
+// The pictures and their heights, for bottom alignment.
+constexpr int kDosEnginePic[3] = {1061, 1062, 1063};
+constexpr int kDosManifoldPic[9] = {1066, 1067, 1064, 1068, 1082, 1210, 1197, 1196, 1208};
+constexpr int kDosCarbPic[3] = {1069, 1070, 1071};
+
+int DosPicHeight(int pic) {
+    switch (pic) {
+        case 1061: return 109; case 1062: return 112; case 1063: return 123;
+        case 1064: case 1065: return 30; case 1066: case 1068: return 34; case 1067: return 33;
+        case 1082: return 35; case 1210: return 52; case 1197: return 50; case 1196: return 56; case 1208: return 67;
+        case 1069: return 30; case 1070: return 37; case 1071: return 43;
+        default: return 0;
+    }
+}
+
+constexpr SDL_Point kDosEngineSeat[3] = {{25, 168}, {26, 171}, {14, 178}};
+constexpr SDL_Point kDosEngineBolt[3] = {{147, 144}, {166, 144}, {174, 149}};
+constexpr SDL_Point kDosConnector[3] = {{150, 175}, {168, 176}, {174, 184}};
+// Carburettor seats by context 4..16 and bolt offsets by carburettor.
+constexpr SDL_Point kDosCarbSeat[13] = {{80, 71}, {87, 66}, {80, 66}, {56, 71}, {80, 71}, {104, 71}, {64, 66},
+                                        {104, 66}, {64, 67}, {104, 67}, {88, 49}, {64, 49}, {104, 49}};
+constexpr SDL_Point kDosCarbBolt[3] = {{20, -5}, {32, -3}, {30, -3}};
+// The first carburettor's context by manifold grade; grade 0 is 4 on a V-6, 5 on a V-8.
+constexpr int kDosFirstCarbCtx[9] = {5, 6, 7, 10, 12, 14, 15, 0, 0};
+
+Sr2DosBayPart DosPart(int pic, SDL_Point seat) {
+    // Bottom-aligned on the seat, 1208 one pixel left.
+    return {pic, {seat.x + 0x18 - (pic == 1208 ? 1 : 0), seat.y - DosPicHeight(pic)}};
+}
+
+}  // namespace
+
+Sr2DosBayLayout ComputeSr2DosBayLayout(int engineClass, int manifoldClass, int carbClass, int carbCount) {
+    const int e = engineClass < 0 ? 0 : engineClass > 2 ? 2 : engineClass;
+    const int m = manifoldClass < 0 ? 0 : manifoldClass > 8 ? 8 : manifoldClass;
+    const int c = carbClass < 0 ? 0 : carbClass > 2 ? 2 : carbClass;
+    Sr2DosBayLayout out;
+    out.engine = DosPart(kDosEnginePic[e], kDosEngineSeat[e]);
+    // A V-6 takes its own grade-0 manifold.
+    const int manifoldPic = m == 0 && e == 0 ? 1065 : kDosManifoldPic[m];
+    out.manifold = DosPart(manifoldPic, {0x38, 0x5B});
+    out.bolts[0] = kDosEngineBolt[e];
+    out.bolts[1] = {0x4B, 0x5A};
+    out.bolts[2] = {(manifoldPic == 1065 || manifoldPic == 1064 ? 0x84 : 0x9A) + (manifoldPic == 1208 ? 1 : 0), 0x5A};
+    const int first = m == 0 ? (e == 0 ? 4 : 5) : kDosFirstCarbCtx[m];
+    for (int k = 0; k < 3; ++k) {
+        out.bolts[3 + k] = {0, 0};
+        if (first == 0 || k >= carbCount) continue;
+        const SDL_Point seat = kDosCarbSeat[first + k - 4];
+        out.carbs[k] = DosPart(kDosCarbPic[c], seat);
+        out.bolts[3 + k] = {seat.x + kDosCarbBolt[c].x, seat.y + kDosCarbBolt[c].y};
+    }
+    out.connector = kDosConnector[e];
+    return out;
+}

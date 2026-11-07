@@ -3,22 +3,21 @@
 RodLegacy is a reimplementation of the classic Street Rod and Street Rod 2 games for modern systems.
 It aims to stay true to the originals, with some enhancements:
 
-- Play the Amiga versions but with glorious framerate and instant loading times!
-- Mix the car sets: play Street Rod 2 with the Street Rod and Street Rod SE cars too, or Street Rod with the SE cars
+- Play Amiga or DOS versions with glorious framerate and instant loading times
+- Mix car sets: play Street Rod 2 with the Street Rod and Street Rod SE cars too, or Street Rod with the SE cars
 - Pick a soundtrack: Amiga, AdLib, C64 or PC speaker
+- Play with full gamepad controls including a virtual keyboard
 - Load original save files
-- Gamepad controls
 - Hill occlusion in races
 - Extra animations and UI improvements
-- Pause button
-- Video capture to mp4 (needs ffmpeg installed)
-- Windows, Linux and macOS (26+) builds
+- Pause button that works at any time
+- Windows, Linux, macOS, HaikuOS binaries
+- Capture video to mp4 (needs ffmpeg installed)
 
 # Status
 
 RodLegacy is in development, so some bugs are expected but feel free to report them.
 The game should be playable up to the end, including races against The King.
-Street Rod 2 is playable, including Mulholland, the Aqueduct, Grudge Night and The King.
 
 # Playing the game
 
@@ -32,12 +31,13 @@ Start RodLegacy and point it to the folder holding the zips. You need at least o
 | --- | --- |
 | `sr1amiga.zip` | Street Rod |
 | `sr2amiga.zip` | Street Rod 2 |
-| `sr1pc.zip` | Optional: Street Rod's DOS PC speaker music |
-| `sr2pc.zip` | Optional: Street Rod 2's AdLib music and sounds, and its PC speaker sounds |
+| `sr1pc.zip` | Optional: the DOS version of Street Rod, and its PC speaker music |
+| `sr2pc.zip` | Optional: the DOS version of Street Rod 2, its AdLib music and sounds, and its PC speaker sounds |
 | `srsepc.zip` | Optional: the DOS SE cars and stickers |
 | `sr1commodore.zip` | Optional: Commodore 64 SID music and sound effects |
 
-If both games are present, RodLegacy asks which to play at startup.
+If more than one is present, RodLegacy asks at startup which game to play, and whether to play the Amiga or the DOS
+version. The DOS version has the DOS art and the DOS rules where they differ. The DOS version also needs the Amiga zip.
 
 Extra car sets are picked on the name screen when starting a new game. Street Rod 2 can use
 the Street Rod and SE cars alongside its own, Street Rod can add the SE cars.

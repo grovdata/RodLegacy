@@ -28,6 +28,8 @@ public:
 
     static constexpr int kRpmMin = 1500;
     static constexpr int kRpmMax = 7000;
+    // On the limiter the race bends voice 3 all the way up (0x3fff, the bend kRpmMax gives): the over-rev warning.
+    static constexpr int kRpmLimiter = 5700;
 
     // What the capture shows voice 3 covering, in Hz, tracking the running block across all 163 of its A3
     // writes: it idles at 23 and the highest it ever reaches is 41.

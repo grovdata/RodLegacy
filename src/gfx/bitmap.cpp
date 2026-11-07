@@ -141,6 +141,23 @@ void Bitmap::Crop(SDL_Rect crop) {
     texture = sdl2::TexturePtr(SDL_CreateTextureFromSurface(renderer, surface.get()));
 }
 
+void Bitmap::CreateMask(const std::function<bool(int, int)>& front, SDL_Surface* target, SDL_Rect rect) {
+    SDL_LockSurface(surface.get());
+    SDL_LockSurface(target);
+    for (int y = 0; y < rect.h; y++) {
+        const Uint32* src = reinterpret_cast<const Uint32*>(static_cast<Uint8*>(surface->pixels) +
+                                                            (rect.y + y) * surface->pitch) + rect.x;
+        Uint32* dst = reinterpret_cast<Uint32*>(static_cast<Uint8*>(target->pixels) + y * target->pitch);
+        for (int x = 0; x < rect.w; x++) {
+            Uint8 r, g, b;
+            SDL_GetRGB(src[x], surface->format, &r, &g, &b);
+            dst[x] = SDL_MapRGBA(target->format, r, g, b, front(x, y) ? 255 : 0);
+        }
+    }
+    SDL_UnlockSurface(target);
+    SDL_UnlockSurface(surface.get());
+}
+
 void Bitmap::CreateMask(SDL_Surface *mask, SDL_Surface *target, SDL_Rect rect) {
     // Note: mask and target are external surfaces, we don't own them
     SrLibColor maskColor = AmigaMaskColor;
@@ -261,7 +278,8 @@ void Bitmap::LoadSurface(SDL_Surface* src) {
     }
 }
 
-void Bitmap::LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int width, int height, bool isMask, bool opaque) {
+void Bitmap::LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int width, int height, bool isMask, bool opaque,
+                                  bool useAlpha) {
     if (int(colors.size()) != width * height) {
         LOG_ERROR("The size of the color vector does not match the specified width and height.");
         return;
@@ -284,6 +302,8 @@ void Bitmap::LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int wid
         uint8_t a;
         if (isMask) {
             a = 255;
+        } else if (useAlpha) {
+            a = colors[i].a;
         } else {
             if (opaque) {
                 a = 255;
@@ -382,7 +402,8 @@ void Bitmap::ApplyBumperOverlay(Bitmap* overlay, int offsetX, int offsetY) {
     uint32_t* bodyPixels = static_cast<uint32_t*>(surface->pixels);
     uint32_t* overlayPixels = static_cast<uint32_t*>(overlaySurface->pixels);
 
-    // Black overlay pixels make the body transparent, coloured ones replace it.
+    // Transparent overlay pixels cut the body away, the rest replace it. Amiga art loads colour 0 transparent;
+    // DOS art keeps its black opaque.
     for (int y = 0; y < overlaySurface->h && (y + offsetY) < surface->h; y++) {
         for (int x = 0; x < overlaySurface->w && (x + offsetX) < surface->w; x++) {
             if (offsetX + x < 0 || offsetY + y < 0) continue;
@@ -394,9 +415,9 @@ void Bitmap::ApplyBumperOverlay(Bitmap* overlay, int offsetX, int offsetY) {
             uint8_t r, g, b, a;
             SDL_GetRGBA(overlayPixel, overlaySurface->format, &r, &g, &b, &a);
 
-            if (a == 0 || (r == 0 && g == 0 && b == 0)) {
+            if (a == 0) {
                 bodyPixels[bodyIdx] = SDL_MapRGBA(surface->format, 0, 0, 0, 0);
-            } else if (a > 0) {
+            } else {
                 bodyPixels[bodyIdx] = SDL_MapRGBA(surface->format, r, g, b, a);
             }
         }

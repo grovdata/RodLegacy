@@ -74,6 +74,23 @@ void SetUncapTopSpeed(bool enabled) {
     gUncapTopSpeed = enabled;
 }
 
+bool gSr2Dos = false;
+void SetSr2Dos(bool enabled) { gSr2Dos = enabled; }
+bool Sr2Dos() { return gSr2Dos; }
+
+int Sr2DosIgnitionFromTune(int tune) {
+    return ClampValue((ClampValue(tune, -128, 127) + 128) / 16 - 7, -5, 3);
+}
+
+int Sr2TuneFromDosIgnition(int ignition) {
+    return (ClampValue(ignition, -5, 3) + 7) * 16 - 128 + 8;
+}
+
+int Sr2DosIgnitionCost(int ignition) {
+    const int t = ClampValue(ignition, -5, 3);
+    return 880 - 10 * ((std::abs(t) * 4 / -3 + 2) * 44);
+}
+
 void SetSr2BugFixes(bool enabled) {
     gSr2BugFixes = enabled;
 }
@@ -141,7 +158,8 @@ int ComputeSr2BasePerformance(const CarSetup& setup) {
     // from perfect to worst, so fixed, each of the 16 notch steps off the bar costs 330 and the notch dead on the bar
     // (tune -16..-1) is perfect.
     const int tune = ClampValue(setup.sr2Tune, -128, 127);
-    const int tuneAbs = gSr2BugFixes ? std::abs((tune + 128) / 16 - 7) * 330 : std::abs(tune);
+    const int tuneAbs = gSr2Dos ? Sr2DosIgnitionCost(Sr2DosIgnitionFromTune(setup.sr2Tune))
+                      : gSr2BugFixes   ? std::abs((tune + 128) / 16 - 7) * 330 : std::abs(tune);
 
     // gScoring.carb holds the engine score in this game (same table slot as Street Rod's carburettor points).
     int score = gScoring.carb[engineClass] * 25 + gScoring.trans[transClass] * 15 +
@@ -519,7 +537,7 @@ void RaceSim::Init(const TrackData* newTrack, RaceKind newKind,
     countdownTicks = std::max(1, (110 + rng.Next(103)) * gSimHz / 50);
     npcLaunchOffset = 0;
 
-    // Road races only, never the King's: 1 in 4, trigger at 510 + rand(255). From a derived seed so the extra
+    // Road races only, never the King's: 1 in 4, trigger at 510 + rand(255) (SR2 DOS 480 + rand(240)). From a derived seed so the extra
     // draws don't shift every later roll the races are regression-tested against.
     copState = 0;
     copTriggerSeg = 0;
@@ -529,7 +547,7 @@ void RaceSim::Init(const TrackData* newTrack, RaceKind newKind,
     RaceRng copRng(rngSeed ^ 0x5a17c09u);
     if (IsRoadRace() && !kingRace && copRng.Next(4) == 0) {
         copState = 1;
-        copTriggerSeg = 510 + copRng.Next(255);
+        copTriggerSeg = gSr2Dos ? 480 + copRng.Next(240) : 510 + copRng.Next(255);
     }
 
     // Tires under 80% worn hold; past that `wear + rand(2000) > 9500` once per race, placed at
@@ -791,7 +809,7 @@ void RaceSim::UpdateCopPursuit() {
 
     if (copState == 1) {
         if (pSeg >= copTriggerSeg) {
-            if (pSeg < nSeg + 5) {
+            if (pSeg < nSeg + (gSr2Dos ? 7 : 5)) {
                 // Not far enough clear of the opponent: no cop this race. You only get pulled over for leading.
                 copState = 0;
             } else {

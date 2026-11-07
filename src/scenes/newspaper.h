@@ -17,6 +17,8 @@
 #include <vector>
 #include <memory>
 
+class CarShadow;
+
 // Name and price come from the parsed ClassifiedEntry_t; only the part's identity is hardcoded here.
 struct PartCatalogEntry {
     PartCategory category;
@@ -36,6 +38,8 @@ class Newspaper : public Scene {
 private:
     Bitmap exit;
     Bitmap headline;
+    Bitmap headlineStrip;
+    std::string dosStylelineAd;   // the DOS rules' ad text, kept alive for carMetadata
 
     Bitmap previous;
     Bitmap next;
@@ -49,6 +53,7 @@ private:
     uint32_t lastClassifiedsGeneration = 0;
     std::string lastDateText;  // detects a changed game date (e.g. after loading a save) to refresh `date`
     int headlineIndex = 0;
+    int headlineDay = -1;   // DOS Street Rod: the game day the front page was picked on
 
     std::vector<Label> classifiedAds;
     std::vector<Label> usedCarAds;
@@ -80,12 +85,16 @@ private:
     std::unique_ptr<Dialog> carPurchaseDialog;
     std::unique_ptr<Dialog> carViewDialog;
     std::unique_ptr<Dialog> partPurchaseDialog;
+    std::unique_ptr<CarShadow> viewShadow;
+    std::unique_ptr<Bitmap> viewBand;
     int selectedCarIndex = -1;
+    int seeItColor = -1;  // rolled on the first "See it" after an ad click, -1 until then
     int lastClickX = 0;
     int lastClickY = 0;
 
     void InitPageOne();
     void SetHeadline(int asset);
+    void SetDateText();
     void InitPageAds();
     void LoadClassifiedsData();
     void CreateClassifiedAds();

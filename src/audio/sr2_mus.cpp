@@ -1,6 +1,7 @@
 #include "audio/sr2_mus.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace sr2mus {
@@ -108,6 +109,34 @@ void EffectPitch(std::vector<RegWrite>& w, int ch, int note, uint32_t at) {
         return;
     }
     KeyOn(w, at, ch, note, true);
+}
+
+void BentFnum(double note, uint16_t& fnum, int& octave) {
+    const int base = static_cast<int>(std::floor(note));
+    const double frac = note - base;
+    octave = base / 12 - 1;
+    double f = kFNum[((base % 12) + 12) % 12] * std::pow(2.0, frac / 12.0);
+    if (f > 1023.0) {
+        f /= 2.0;
+        ++octave;
+    }
+    octave = std::clamp(octave, 0, 7);
+    fnum = static_cast<uint16_t>(std::lround(f));
+}
+
+void EffectBend(std::vector<RegWrite>& w, int ch, int note, int bend, int range, uint32_t at) {
+    if (ch < 0 || ch >= kFirstPercussionChannel) return;
+    uint16_t f = 0;
+    int oct = 0;
+    BentFnum(note + (std::clamp(bend, 0, 0x3FFF) - 0x2000) * range / 8192.0, f, oct);
+    Emit(w, at, 0xA0 + ch, static_cast<uint8_t>(f & 0xFF));
+    Emit(w, at, 0xB0 + ch, static_cast<uint8_t>(0x20 | ((oct & 7) << 2) | ((f >> 8) & 3)));
+}
+
+void EffectLevel(std::vector<RegWrite>& w, const Patch& p, int ch, int volume, uint32_t at) {
+    if (ch < 0 || ch >= kFirstPercussionChannel) return;
+    const int tl = std::clamp(0x3F - (std::clamp(volume, 0, 0x7F) >> 1), 0, 0x3F);
+    Emit(w, at, 0x40 + kSlot[ch][1], static_cast<uint8_t>(((p.op[1].ksl & 3) << 6) | tl));
 }
 
 bool LoadPatches(const uint8_t* d, size_t size, std::vector<Patch>& out) {

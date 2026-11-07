@@ -1,11 +1,5 @@
 #include <doctest/doctest.h>
 #include "car/car_builder.h"
-#include "car/engine_bay.h"
-#include <SDL_log.h>
-
-// Link stubs: the real ones need SDL and the engine bay renderer, and the car model never calls them here.
-AmigaLibAsset ManifoldBodyAsset(ManifoldType, CarEngine_t) { return ENGINE_V8; }
-extern "C" void SDL_LogInfo(int, const char*, ...) {}
 
 TEST_SUITE("Carburetor fitment") {
 

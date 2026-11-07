@@ -1,5 +1,6 @@
 #include "race/racer_pool.h"
 #include "race/race_sim.h"
+#include "parsers/carcolor.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -90,9 +91,17 @@ void RacerPool::Init(const std::vector<SrCarSpecEntry>& car_specs,
                 entry.body_byte = RollBodyByte(car_specs[spec], mods, rng_);
             }
             // 13 standard paints, picked per opponent - the original's
-            // random(13) into pool record byte 2.
-            entry.color_index = static_cast<uint8_t>(
-                std::uniform_int_distribution<int>(0, 12)(rng_));
+            // random(13) into pool record byte 2. DOS: random(6), grey at half odds.
+            if (g_dosPaints) {
+                int col;
+                do {
+                    col = std::uniform_int_distribution<int>(0, 5)(rng_);
+                } while (col == 5 && std::uniform_int_distribution<int>(0, 1)(rng_) != 1);
+                entry.color_index = static_cast<uint8_t>(col);
+            } else {
+                entry.color_index = static_cast<uint8_t>(
+                    std::uniform_int_distribution<int>(0, 12)(rng_));
+            }
 
             pool.push_back(entry);
         }

@@ -1067,6 +1067,9 @@ int AqueductBuildObstacles(const AqueductRow* rows, int rowCount,
             if (n >= maxOut) return n;
             AqueductObstacle& o = out[n];
             AqueductBankPoint(bank, xs[side], rows[r].y, o.x, o.y);
+            o.levelX = xs[side];
+            o.levelY = rows[r].y;
+            o.bank = bank;
             o.shape = shape;
             o.phase = phase;
             ++n;
@@ -1173,6 +1176,9 @@ int AqueductBuildHorizon(int base, const AqueductBank& bank, int bankDegrees,
             o.x = x;
             o.y = y;
         }
+        o.levelX = x;
+        o.levelY = y;
+        o.bank = bank;
         o.shape = kFixed[i].shape;
         o.phase = phase;
     }

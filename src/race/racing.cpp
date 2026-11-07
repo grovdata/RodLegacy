@@ -139,6 +139,7 @@ Racing::~Racing() {
 
 // A Street Rod 2 race started from a Street Rod session needs that game's own roadside table and art.
 void Racing::LoadRoadsideForGame(SrGame game) {
+    if (SrLibDos()) return;
     if (roadsideLoadedFor == game && roadsideSlotCount > 0) {
         return;
     }
@@ -183,9 +184,11 @@ void Racing::LoadSpriteBitmaps() {
         needleLines = LoadNeedleTable(state.GetAssets().GetSrExeData());
     }
 
+    // The DOS version draws its own roadside, hazards and banners from SR.EXE's shapes and LIB2.
+    const bool dos = SrLibDos();
     LoadRoadsideForGame(state.GetAssets().GetGame());
 
-    if (state.GetAssets().IsGameLoaded(SrGame::SR2)) {
+    if (!dos && state.GetAssets().IsGameLoaded(SrGame::SR2)) {
         if (!srrace::LoadHazardShapes(state.GetAssets().GetSrExeData())) {
             LOG_WARN("Hazard shape table not found in the executable, using built-in copy");
         }
@@ -205,6 +208,15 @@ void Racing::LoadSpriteBitmaps() {
         return state.GetAssets().GetBitmapAsset(
             {LibAssetRegular, SrLibFileAmigaLibP, static_cast<AmigaLibAsset>(sr2 ? sr2Id : sr1Id), game});
     };
+    if (SrLibDosSr1()) {
+        dosNeedle = state.GetAssets().ReadDosExe(0x2E47, 0, 0x20C);
+        LoadDosShapes();
+    }
+    if (SrLibDosSr2()) {
+        dosSr2Dials = state.GetAssets().ReadDosExe(AssetManager::kDosSr2Dgroup, 0x1C0A, 0x30);
+        dosSr2Sin = state.GetAssets().ReadDosExe(AssetManager::kDosSr2Dgroup, 0x1504, 91);
+        LoadDosShapes();
+    }
     if (auto* a = libAsset(RACING_MOUNTAINS, SR2_RACING_MOUNTAINS)) {
         mountainSprite = std::make_unique<Bitmap>(*a);
     }
@@ -214,13 +226,13 @@ void Racing::LoadSpriteBitmaps() {
     if (auto* a = libAsset(RACING_HORIZON_REARVIEWMIRROR, SR2_RACING_HORIZON_REARVIEWMIRROR)) {
         rearviewMirrorSprite = std::make_unique<Bitmap>(*a);
     }
-    if (auto* a = libAsset(RACING_SIGN_COUNTY_LINE, SR2_RACING_SIGN_COUNTY_LINE)) {
+    if (auto* a = dos ? nullptr : libAsset(RACING_SIGN_COUNTY_LINE, SR2_RACING_SIGN_COUNTY_LINE)) {
         signCountyLineSprite = std::make_unique<Bitmap>(*a);
     }
-    if (auto* a = libAsset(RACING_SIGN_ROUTE_69, SR2_RACING_SIGN_ROUTE_69)) {
+    if (auto* a = dos ? nullptr : libAsset(RACING_SIGN_ROUTE_69, SR2_RACING_SIGN_ROUTE_69)) {
         signRoute69Sprite = std::make_unique<Bitmap>(*a);
     }
-    if (auto* a = libAsset(RACING_SIGN_EXIT_48, SR2_RACING_SIGN_EXIT_48)) {
+    if (auto* a = dos ? nullptr : libAsset(RACING_SIGN_EXIT_48, SR2_RACING_SIGN_EXIT_48)) {
         signExit48Sprite = std::make_unique<Bitmap>(*a);
     }
     // Street Rod 2 draws its own start lights.
@@ -408,7 +420,21 @@ void Racing::LoadSr2OpponentSprites() {
     }
 }
 
+bool Racing::DosSr2Opponents() const {
+    return SrLibDosSr2() && !sr1BodyInSr2;
+}
+
 void Racing::LoadOpponentCarSprites() {
+    if (SrLibDosSr1()) {
+        LoadDosOpponentSprites();
+        return;
+    }
+    // The Aqueduct turns the level frames, as the DOS game does.
+    if (DosSr2Opponents()) {
+        LoadDosSr2OpponentSprites();
+        BuildSr1TiltFrames(true);
+        return;
+    }
     if (state.GetAssets().GetGame() == SrGame::SR2 && !sr1BodyInSr2) {
         LoadSr2OpponentSprites();
         return;
@@ -496,13 +522,13 @@ void Racing::LoadOpponentCarSprites() {
 
 // Street Rod's bodies were never drawn tilted, so the Aqueduct's seven tilts are made by turning each level frame.
 // They then go in the same tables as SR2's own: anchor on the bottom centre, turned with the frame.
-void Racing::BuildSr1TiltFrames() {
+void Racing::BuildSr1TiltFrames(bool fromDos) {
     constexpr int kLevel = srrace::AQU_OPP_LEVEL_TILT;
     std::memset(sr2OppXOff, 0, sizeof(sr2OppXOff));
     std::memset(sr2OppYOff, 0, sizeof(sr2OppYOff));
     for (int s = 0; s < 13; ++s) {
         for (auto& b : sr2Opp[s]) b.reset();
-        Bitmap* level = OpponentSpriteForState(s);
+        Bitmap* level = fromDos ? (opponentCarType == 2 ? dosCop[s] : dosOpp[s]).get() : OpponentSpriteForState(s);
         SDL_Surface* surf = level ? level->GetSurface() : nullptr;
         if (!surf || surf->w <= 0 || surf->h <= 0) continue;
 
@@ -519,7 +545,7 @@ void Racing::BuildSr1TiltFrames() {
         }
         auto make = [](const std::vector<SrLibColor>& p, int pw, int ph) {
             auto bmp = std::make_unique<Bitmap>();
-            bmp->LoadBitmapFromChunky(p, pw, ph);
+            bmp->LoadBitmapFromChunky(p, pw, ph, false, false, true);
             bmp->SetDimensions(pw, ph);
             return bmp;
         };
@@ -556,6 +582,8 @@ srrace::CarSetup Racing::BuildCarSetupFromCar(const Car* car, bool isPlayer) con
 }
 
 void Racing::InitializeRaceSimulation() {
+    // A race shows the County Line sheet; StartCruise sets the destination's after this.
+    dosSignSheet = SrLibDosSr2() ? 2047 : 258;
     // The template belongs to the profile, not the race.
     trackVariant = state.GetTrackVariant();
     const srrace::TrackGenSource genSource = state.GetAssets().GetGame() == SrGame::SR2
@@ -563,8 +591,10 @@ void Racing::InitializeRaceSimulation() {
                                                 : srrace::TrackGenSource::StreetRod;
     // The road belongs to the session, not to the race.
     srrace::RaceRng genRng(state.GetScatterSeed());
-    srrace::RoadLayoutInit(track, genRng, 1, genSource);
-    srrace::GenerateTrackShapes(track, trackVariant, genSource);
+    // The DOS detail level is the slow-machine flag (SR1 DS:82C6, SR2 DS:ADD8): 0 on anything that runs it today.
+    const int detail = SrLibDosSr1() || SrLibDosSr2() ? 0 : 1;
+    srrace::RoadLayoutInit(track, genRng, detail, genSource);
+    srrace::GenerateTrackShapes(track, trackVariant, genSource, detail);
     srrace::ScatterHazards(track, genRng, genSource);
     // The Aqueduct is its own track: straight, level and walled.
     // A cruise is a town drive, whatever race was set up last.
@@ -674,7 +704,13 @@ void Racing::StartCruise(int startSeg, int signAsset) {
     InitializeRaceSimulation();
     cruiseStarting = false;
     cruiseMode = true;
-    if (signAsset > 0) {
+    // DOS: the destination's sign sheet.
+    dosSignSheet = signAsset == RACING_SIGN_GARAGE ? 237 : signAsset == RACING_DRIVE_IN ? 236
+                 : signAsset == RACING_SIGN_GUS_GAS ? 238 : 258;
+    if (SrLibDosSr2()) {
+        dosSignSheet = dosSignSheet == 237 ? 2033 : dosSignSheet == 236 ? 2032 : dosSignSheet == 238 ? 2034 : 2047;
+    }
+    if (signAsset > 0 && !SrLibDos()) {
         Bitmap* asset = state.GetAssets().GetBitmapAsset(
             {LibAssetRegular, SrLibFileAmigaLibP, static_cast<AmigaLibAsset>(signAsset)});
         if (asset) {
@@ -811,6 +847,25 @@ void Racing::InitializeOpponent() {
     opponentColor = opponent->car->GetColor();
     const CarModel& model = opponent->car->GetModel();
     sr1BodyInSr2 = false;
+    // A Street Rod car in Street Rod 2's DOS version: Street Rod's DOS sprites, Street Rod 2's police.
+    const bool sr1InSr2Dos = SrLibDosSr2() && model.dosArt && GetCarSetDefs()[model.carSet].game == SrGame::SR1;
+    if (SrLibDosSr1() || sr1InSr2Dos) {
+        // DOS: byte 0 of the model's HOT_DATA sprite record is its race-view class.
+        DataParser dp;
+        const std::vector<uint8_t>& hot = sr1InSr2Dos ? state.GetAssets().GetSr1DosHotData()
+            : model.dosArt || model.carSet == kAmigaCarSet
+            ? state.GetAssets().GetDosHotData() : state.GetAssets().GetCarSetData(model.carSet);
+        const std::vector<CarSpriteRefs> refs = dp.ParseCarSpritesDOS(hot);
+        dosOppClass = 2;
+        for (size_t i = 0; i < refs.size(); i++) {
+            if (refs[i].body == model.sprites.body) dosOppClass = std::clamp<int>(hot[HOT_DATA_CARSPRITES_START + 10 * i], 0, 4);
+        }
+        opponentCarType = 0;
+        if (sr1InSr2Dos) sr2OppStyle = 1 + model.index % 4;
+        LoadOpponentCarSprites();
+        if (sr1InSr2Dos) LoadDosOpponentSprites(true);
+        return;
+    }
     if (state.GetAssets().GetGame() == SrGame::SR2) {
         // A car from another set has no SR2 body style (0 would be the King's own block), so it races with
         // Street Rod's opponent sprites, picked as a Street Rod game picks them.
@@ -1167,8 +1222,9 @@ void Racing::Draw(float fElapsedTime, SDL_Event* event) {
         // the Aqueduct has no roadside at all.
         RenderAqueduct();
     } else {
+        if (SrLibDosSr1()) RenderDosSky();
         RenderRoad(lastVisibleRow);
-        if (!IsMulholland()) {
+        if (!IsMulholland() && !SrLibDosSr1()) {
             RenderMountains(rows[lastVisibleRow].y);
         }
         DrawTownWalls(lastVisibleRow);

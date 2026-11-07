@@ -1,5 +1,5 @@
 project('streetrod_legacy', ['cpp', 'c'],
-  version : '0.6.6',
+  version : '0.7.0',
   license : 'GPL-3.0-or-later',
   license_files : 'LICENSE',
   default_options : [

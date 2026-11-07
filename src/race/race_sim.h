@@ -145,6 +145,15 @@ void SetUncapTopSpeed(bool enabled);
 // Street Rod 2's Amiga build compares shifted part fields with unshifted masks, so tube headers, the glass pack, the
 // 4.11:1 gear and the slicks bonus never apply, and its tune is worth under 1 mph. On, the PC build's behaviour.
 void SetSr2BugFixes(bool enabled);
+// DOS Street Rod 2. It scores the tune as ignition timing, -5..+3; the car keeps the Amiga tune byte, whose notch
+// is ignition + 7, so a save means the same tune in both versions. Its cop waits at 480 + rand(240) and needs a
+// 7-segment lead.
+void SetSr2Dos(bool enabled);
+bool Sr2Dos();
+int Sr2DosIgnitionFromTune(int tune);
+int Sr2TuneFromDosIgnition(int ignition);   // the middle of the notch
+// The performance lost to the timing, 0 at ignition 0.
+int Sr2DosIgnitionCost(int ignition);
 bool Sr2BugFixes();
 bool UncapTopSpeed();
 

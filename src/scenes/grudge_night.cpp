@@ -91,8 +91,10 @@ void GrudgeNight::Init(bool debugMode) {
 
     RectangleConfig panelCfg{};
     panelCfg.rect = kPanelRect;
-    panelCfg.fillColor = kPanelFill;
-    panelCfg.borderColor = kPanelBorder;
+    // DOS: green panel, light green frame.
+    const bool dos = SrLibDosSr2();
+    panelCfg.fillColor = dos ? SDL_Color{0x00, 0xAA, 0x00, 0xFF} : kPanelFill;
+    panelCfg.borderColor = dos ? SDL_Color{0x55, 0xFF, 0x55, 0xFF} : kPanelBorder;
     panelCfg.inset = 1;
     panel = std::make_unique<Rectangle>(panelCfg);
     panel->SetVisible(true);

@@ -1124,6 +1124,40 @@ void AudioManager::SetEngineBayTune(int tuneOffset) {
     engineSound->SetVolume((BayDroneVolume(tuneOffset) / 64.0f) * (sfxVolume_ / 10.0f));
 }
 
+// The speaker's pitch follows the ignition, off timing on every other step; AdLib bends voice 3 only.
+void AudioManager::SetSr2TuneTone(int ignition, bool odd) {
+    if (engineSource_ == EngineSource::PCSPEAKER) {
+        if (PcSpeakerSfx* speaker = Speaker()) {
+            speaker->SetTuneTone(pcspk::Sr2TuneDivisor(ignition, odd));
+        }
+        return;
+    }
+    if (engineSource_ == EngineSource::ADLIB) {
+        if (AdlibSfx* fx = AdlibEffects()) {
+            if (!sr2TuneDrone_) {
+                sr2TuneDrone_ = true;
+                fx->StartTuneDrones();
+            }
+            fx->SetTuneDrones(ignition);
+        }
+        return;
+    }
+    if (!sr2TuneDrone_) {
+        sr2TuneDrone_ = true;
+        StartEngineBayDrone(ignition);
+    } else {
+        SetEngineBayTune(ignition);
+    }
+}
+
+void AudioManager::StopSr2TuneTone() {
+    if (engineSource_ == EngineSource::ADLIB) {
+        if (AdlibSfx* fx = AdlibEffects()) fx->StopTuneDrones();
+    }
+    sr2TuneDrone_ = false;
+    StopEngineBayDrone();
+}
+
 void AudioManager::StopEngineBayDrone() {
     if (pcSpeakerSfx_) {
         pcSpeakerSfx_->SetTuneTone(0);

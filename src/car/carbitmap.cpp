@@ -11,15 +11,32 @@ const int wheelSize = 31;
 // Sprites are resolved into CarModel::sprites; only the lib differs per set.
 namespace {
 
-int DosWheelFirstSprite(CarWheelType type) {
+int DosWheelFirstSprite(const CarModel& model, CarWheelType type) {
+    if (model.dosArt && GetCarSetDefs()[model.carSet].game == SrGame::SR2) {
+        return type == BRAND ? 14 : type == RACING ? 84 : 50;
+    }
     switch (type) {
         case BRAND:  return SRSE_LIB2_BRAND_WHEEL_1;
         case RACING: return SRSE_LIB2_RACING_WHEEL_1;
         case STOCK:
-        default:     return SRSE_LIB2_CAR_WHEEL_1;
+        default:     return SRSE_LIB2_STOCK_WHEEL_1;
     }
 }
 constexpr int kDosWheelFrames = 4;
+
+bool DrawsDosLib(const CarModel& model) {
+    return model.dosArt || GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib;
+}
+
+Bitmap* DosCarSprite(const CarModel& model, int index, const std::vector<uint16_t>& carPalette = {}) {
+    // A Street Rod car in Street Rod 2's DOS version has Street Rod's DOS art.
+    if (model.dosArt) {
+        const bool sr1Lib = SrLibDosSr2() && GetCarSetDefs()[model.carSet].game == SrGame::SR1;
+        return state.GetAssets().GetDosLib2Sprite(index, carPalette, sr1Lib);
+    }
+    return carPalette.empty() ? state.GetAssets().GetCarSetSprite(model.carSet, index)
+                              : state.GetAssets().GetCarSetSpriteWithPalette(model.carSet, index, carPalette);
+}
 
 // s->h when the column is empty. The surface must be locked.
 int OpaqueTopRow(SDL_Surface* s, int x) {
@@ -32,12 +49,12 @@ int OpaqueTopRow(SDL_Surface* s, int x) {
 }
 
 void LoadWheelForModel(const CarModel& model, CarWheelType type, CarWheel& wheel) {
-    if (GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib) {
-        const int first = DosWheelFirstSprite(type);
+    if (DrawsDosLib(model)) {
+        const int first = DosWheelFirstSprite(model, type);
         std::vector<Bitmap> cells;
         cells.reserve(kDosWheelFrames);
         for (int i = 0; i < kDosWheelFrames; i++) {
-            Bitmap* cell = state.GetAssets().GetCarSetSprite(model.carSet, first + i);
+            Bitmap* cell = DosCarSprite(model, first + i);
             if (!cell) {
                 LOG_INFO("Car set wheel sprite %d missing, wheel not loaded", first + i);
                 return;
@@ -63,9 +80,9 @@ void LoadWheelForModel(const CarModel& model, CarWheelType type, CarWheel& wheel
 }
 
 Bitmap* LoadWheelhouse(const CarModel& model, const std::vector<uint16_t>& carPalette) {
-    if (GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib) {
-        return state.GetAssets().GetCarSetSpriteWithPalette(
-            model.carSet, SRSE_LIB2_WHEELHOUSE, carPalette);
+    if (DrawsDosLib(model)) {
+        const bool sr2 = model.dosArt && GetCarSetDefs()[model.carSet].game == SrGame::SR2;
+        return DosCarSprite(model, sr2 ? 148 : SRSE_LIB2_WHEELHOUSE, carPalette);
     }
     const SrGame game = GetCarSetDefs()[model.carSet].game;
     byte_vector& libFile = state.GetAssets().GetLibPData(game);
@@ -79,8 +96,8 @@ Bitmap* LoadWheelhouse(const CarModel& model, const std::vector<uint16_t>& carPa
 Bitmap* LoadCarModelSprite(const CarModel& model, int spriteIndex,
                            const std::vector<uint16_t>& carPalette) {
     if (spriteIndex < 0) return nullptr;
-    if (GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib) {
-        return state.GetAssets().GetCarSetSpriteWithPalette(model.carSet, spriteIndex, carPalette);
+    if (DrawsDosLib(model)) {
+        return DosCarSprite(model, spriteIndex, carPalette);
     }
     const SrGame from = GetCarSetDefs()[model.carSet].game;
     byte_vector& libFile = state.GetAssets().GetLibPData(from);
@@ -101,9 +118,9 @@ Bitmap* GetCarWheelFrame(const CarModel& model, CarWheelType type, int frame,
     if (outSourceRect) *outSourceRect = {0, 0, 0, 0};
     if (outSize) *outSize = {wheelSize, wheelSize};
 
-    if (GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib) {
-        const int index = DosWheelFirstSprite(type) + (frame % kDosWheelFrames);
-        Bitmap* cell = state.GetAssets().GetCarSetSprite(model.carSet, index);
+    if (DrawsDosLib(model)) {
+        const int index = DosWheelFirstSprite(model, type) + (frame % kDosWheelFrames);
+        Bitmap* cell = DosCarSprite(model, index);
         if (cell && outSize) {
             SDL_Rect r = cell->GetPosition();
             *outSize = {r.w, r.h};
@@ -297,16 +314,16 @@ void CarBitmap::LoadCarParts(CarPtr car, Driver* driverInfo, StandardCarColor co
 
         LOG_INFO("Car bumpers stripped status on load: %s", car->IsBumpersStripped() ? "YES" : "NO");
 
-        if (isFrontBumperStripped && body && frontBumperIndex >= 0) {
+        if (isFrontBumperStripped && frontBumperIndex >= 0) {
             CarModel model = car->GetModel();
             BitmapOffset_t offsets = model.offsets;
-            body->ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
+            bodyOriginal.ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
             LOG_INFO("Applied front bumper overlay on load");
         }
-        if (isRearBumperStripped && body && rearBumperIndex >= 0) {
+        if (isRearBumperStripped && rearBumperIndex >= 0) {
             CarModel model = car->GetModel();
             BitmapOffset_t offsets = model.offsets;
-            body->ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
+            bodyOriginal.ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
             LOG_INFO("Applied rear bumper overlay on load");
         }
     }
@@ -329,10 +346,11 @@ void CarBitmap::LoadCarParts(CarPtr car, Driver* driverInfo, StandardCarColor co
 
     auto* wheelhouseAsset = LoadWheelhouse(model, carPalette);
     if (wheelhouseAsset) {
+        // DOS shows the wheelhouse only as the hub at the tyre change.
         rearWheelhouse = *wheelhouseAsset;
-        rearWheelhouse.SetVisible(true);
+        rearWheelhouse.SetVisible(!model.dosArt);
         frontWheelhouse = *wheelhouseAsset;
-        frontWheelhouse.SetVisible(true);
+        frontWheelhouse.SetVisible(!model.dosArt);
     }
 
     LoadWheelForModel(model, car->GetWheelType(), wheels);
@@ -345,8 +363,13 @@ void CarBitmap::LoadCarParts(CarPtr car, Driver* driverInfo, StandardCarColor co
 
     const SrGame capGame = GetCarSetDefs()[model.carSet].game;
     const int capId = capGame == SrGame::SR2 ? SR2_CAR_GAS_CAP : CAR_GAS_CAP;
-    auto* gasCapAsset = state.GetAssets().GetBitmapAssetWithPalette(
-        state.GetAssets().GetLibPData(capGame), {LibAssetRegular, SrLibFileAmigaLibP, capId, capGame}, carPalette);
+    const int dosCap = capGame == SrGame::SR2 ? DosSr2PictureForAmiga(SR2_CAR_GAS_CAP) : DosSr1PictureForAmiga(CAR_GAS_CAP);
+    // A DOS set (SE) has the cap at SR1's LIB2 index; its own art in the DOS version.
+    const bool dosSet = SrLibDos() && GetCarSetDefs()[model.carSet].art == CarSetArt::DosLib;
+    auto* gasCapAsset = model.dosArt || dosSet
+        ? DosCarSprite(model, dosCap - HOT_DATA_SPRITE_BASE, carPalette)
+        : state.GetAssets().GetBitmapAssetWithPalette(
+              state.GetAssets().GetLibPData(capGame), {LibAssetRegular, SrLibFileAmigaLibP, capId, capGame}, carPalette);
     if (gasCapAsset) {
         gasCap = *gasCapAsset;
         gasCap.SetVisible(false);
@@ -363,6 +386,16 @@ void CarBitmap::LoadCarParts(CarPtr car, Driver* driverInfo, StandardCarColor co
     } else if (car->GetDecal() >= SrLibCarDecalDosSeDecal1 && car->GetDecal() <= SrLibCarDecalDosSeDecal8) {
         int dosIndex = car->GetDecal() - SrLibCarDecalDosSeDecal1;
         Bitmap* dosBmp = state.GetAssets().GetDosDecal(dosIndex);
+        if (dosBmp) {
+            customDecal.LoadSurface(dosBmp->GetSurface());
+            customDecal.SetVisible(true);
+        }
+        decal.SetVisible(false);
+    } else if (((model.dosArt && capGame == SrGame::SR1) || SrLibDosSr1()) &&
+               car->GetDecal() < SrLibCarDecalDosSeDecal1) {
+        // The DOS stickers by Amiga sticker. A car without DOS art takes them too: the sheet behind them is opaque.
+        const int pic = SrLibDosSr1StickerPics[car->GetDecal()];
+        Bitmap* dosBmp = model.dosArt ? DosCarSprite(model, pic) : state.GetAssets().GetDosLib2Sprite(pic);
         if (dosBmp) {
             customDecal.LoadSurface(dosBmp->GetSurface());
             customDecal.SetVisible(true);
@@ -430,6 +463,25 @@ void CarBitmap::UpdatePositions() {
 
     // Off the wheel cell height: lib.p cells are 31 tall, DOS ones 28.
     shadow.SetPosition(bodyRect.x, tiresY + wheelH - 3);
+    // car_compose (0f38:8d4f): LIB2 181 in the picture's bottom 6 rows from its first opaque column.
+    if (dosShadow) {
+        SDL_Surface* s = bodyOriginal.GetSurface();
+        int left = 0;
+        const int h = s ? s->h : bodyRect.h;
+        if (s) {
+            SDL_LockSurface(s);
+            left = s->w;
+            for (int y = 0; y < s->h; y++) {
+                const Uint32* row = reinterpret_cast<const Uint32*>(static_cast<const Uint8*>(s->pixels) + y * s->pitch);
+                for (int x = 0; x < left; x++) {
+                    if (row[x] & s->format->Amask) { left = x; break; }
+                }
+            }
+            SDL_UnlockSurface(s);
+            if (left == s->w) left = 0;
+        }
+        shadow.SetPosition(bodyRect.x + left, bodyRect.y + h - 6);
+    }
 
     gasCap.SetPosition(bodyRect.x + offsets.offsetXGasCap, bodyRect.y + offsets.offsetYGasCap);
 }
@@ -438,7 +490,14 @@ void CarBitmap::Draw() {
     driver.Draw();
 
     if (shadow.IsVisible()) {
-        shadow.Draw();
+        Bitmap* dosShadowPic = dosShadow ? state.GetAssets().GetDosLib2Sprite(181) : nullptr;
+        if (dosShadowPic) {
+            const SDL_Rect at = shadow.GetPosition();
+            const SDL_Rect n = dosShadowPic->GetNaturalSize();
+            dosShadowPic->DrawWithRects({0, 0, n.w, n.h}, {at.x, at.y, n.w, n.h});
+        } else {
+            shadow.Draw();
+        }
     }
 
     if (rearWheelhouse.IsVisible()) {
@@ -804,10 +863,10 @@ void CarBitmap::LoadNewTireSprite(CarWheelType type) {
 
 void CarBitmap::StripFrontBumper() {
     isFrontBumperStripped = true;
-    if (car && body && frontBumper.GetSurface()) {
+    if (car && frontBumper.GetSurface()) {
         CarModel model = car->GetModel();
         BitmapOffset_t offsets = model.offsets;
-        body->ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
+        bodyOriginal.ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
         car->SetBumpersStripped(true);
         LOG_INFO("Front bumper stripped");
     }
@@ -815,10 +874,10 @@ void CarBitmap::StripFrontBumper() {
 
 void CarBitmap::StripRearBumper() {
     isRearBumperStripped = true;
-    if (car && body && rearBumper.GetSurface()) {
+    if (car && rearBumper.GetSurface()) {
         CarModel model = car->GetModel();
         BitmapOffset_t offsets = model.offsets;
-        body->ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
+        bodyOriginal.ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
         car->SetBumpersStripped(true);
         LOG_INFO("Rear bumper stripped");
     } else if (!rearBumper.GetSurface()) {
@@ -827,24 +886,22 @@ void CarBitmap::StripRearBumper() {
 }
 
 void CarBitmap::ReloadBodyFromAssets() {
+    // The bumpers live on bodyOriginal; a chopped roof is an overlay on it.
     CarModel model = car->GetModel();
     std::vector<uint16_t> carPalette = GetStandardCarColor(currentColor);
 
-    if (isRoofChopped) {
-        auto* choppedAsset = LoadCarModelSprite(model, model.sprites.choppedRoof, carPalette);
-        if (choppedAsset) {
-            bodyChopped = *choppedAsset;
-            bodyChopped.UpdateFromSurface();
-            body = &bodyChopped;
-        }
-    } else {
-        auto* bodyAsset = LoadCarModelSprite(model, model.sprites.body, carPalette);
-        if (bodyAsset) {
-            bodyOriginal = *bodyAsset;
-            bodyOriginal.UpdateFromSurface();
-            body = &bodyOriginal;
+    auto* bodyAsset = LoadCarModelSprite(model, model.sprites.body, carPalette);
+    if (bodyAsset) {
+        SDL_Rect pos = bodyOriginal.GetPosition();
+        bool vis = bodyOriginal.IsVisible();
+        bodyOriginal = *bodyAsset;
+        bodyOriginal.SetPosition(pos.x, pos.y);
+        bodyOriginal.SetVisible(vis);
+        if (isRoofChopped && bodyChopped.GetSurface()) {
+            bodyOriginal.ApplyBumperOverlay(&bodyChopped, model.offsets.offsetXChoppedRoof, 0);
         }
     }
+    body = isRoofChopped ? &bodyChopped : &bodyOriginal;
 }
 
 void CarBitmap::RestoreFrontBumper() {
@@ -860,7 +917,7 @@ void CarBitmap::RestoreFrontBumper() {
 
         if (isRearBumperStripped && rearBumper.GetSurface()) {
             BitmapOffset_t offsets = model.offsets;
-            body->ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
+            bodyOriginal.ApplyBumperOverlay(&rearBumper, 0, offsets.offsetYRearBumper);
         }
 
         UpdatePositions();
@@ -880,7 +937,7 @@ void CarBitmap::RestoreRearBumper() {
 
         if (isFrontBumperStripped && frontBumper.GetSurface()) {
             BitmapOffset_t offsets = model.offsets;
-            body->ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
+            bodyOriginal.ApplyBumperOverlay(&frontBumper, offsets.offsetXFrontBumper, offsets.offsetYFrontBumper);
         }
 
         UpdatePositions();

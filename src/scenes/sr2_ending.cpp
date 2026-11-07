@@ -40,6 +40,21 @@ void Sr2Ending::Init(bool debugMode) {
     }
     palette = palettes[kPalette];
 
+    if (SrLibDosSr2()) {
+        // DOS: its own pictures and palette; its SR2_END is the Amiga script.
+        auto load = [&](int pic, Image& img) { img.px = assets.DosPictureIndices(pic, &img.w, &img.h); };
+        load(1211, backdrop);
+        load(1083, panel);
+        load(1181, people);
+        load(1195, cars);
+        dosColors = DosPaletteFromRegisters({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 11, 12, 13, 14, 15});
+        if (backdrop.px.size() != kWidth * kHeight || panel.px.empty() || people.px.empty() || cars.px.empty()) return;
+        texture320 = sdl2::TexturePtr(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                                        SDL_TEXTUREACCESS_STREAMING, kWidth, kHeight));
+        ready = true;
+        return;
+    }
+
     BitmapParser bp;
     std::vector<uint8_t>& lib = assets.GetLibStartData();
     const auto entries = bp.ReadEntries(lib);
@@ -140,7 +155,7 @@ void Sr2Ending::Compose() {
     };
 
     if (phase == Phase::Text) {
-        screen.fill(kTextFillPen);
+        screen.fill(dosColors.empty() ? kTextFillPen : 0);
         blit(panel, 0, 0, panel.w, panel.h, kPanelPos.x, kPanelPos.y, false);
         return;
     }
@@ -157,14 +172,14 @@ void Sr2Ending::DrawScene() {
     if (!ready) return;
     Compose();
 
-    const Palette colors = BitmapParser().PreparePalette(palette, true);
+    const Palette colors = dosColors.empty() ? BitmapParser().PreparePalette(palette, true) : dosColors;
     void* pixels = nullptr;
     int pitch = 0;
     if (SDL_LockTexture(texture320.get(), nullptr, &pixels, &pitch) != 0) return;
     for (int y = 0; y < kHeight; y++) {
         auto* row = reinterpret_cast<SrLibColor*>(static_cast<uint8_t*>(pixels) + y * pitch);
         for (int x = 0; x < kWidth; x++) {
-            row[x] = colors[screen[y * kWidth + x] & 63];
+            row[x] = colors[screen[y * kWidth + x] % colors.size()];
         }
     }
     SDL_UnlockTexture(texture320.get());

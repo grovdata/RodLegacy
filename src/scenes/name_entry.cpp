@@ -11,6 +11,7 @@ namespace {
     constexpr int kNameTextY = 65;
     constexpr SDL_Rect kOldGameRect = {150, 162, 66, 16};
     constexpr SDL_Rect kOkRect      = {222, 162, 66, 16};
+    constexpr int kDosBackgroundX = 0x10;
     constexpr SDL_Rect kSetCheckRect = {114, 112, 14, 14};
     constexpr int kSetRowHeight = 16;
     constexpr int kSetLabelDx = kSetCheckRect.w + 4;
@@ -24,7 +25,12 @@ NameEntry::NameEntry()
 void NameEntry::Init(bool debugMode) {
     Scene::Init(debugMode);
 
-    background->SetPosition(kBackgroundX, kBackgroundY);
+    // DOS Street Rod 2 has its own licence.
+    if (SrLibDosSr2()) {
+        background = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, SR2_DMV_SCREEN, SrGame::SR2});
+        background->SetVisible(true);
+    }
+    background->SetPosition(SrLibDos() ? kDosBackgroundX : kBackgroundX, kBackgroundY);
 
     typedName.clear();
 
@@ -59,7 +65,7 @@ void NameEntry::Init(bool debugMode) {
     for (size_t i = 0; i < defs.size(); ++i) {
         const int set = (int)i;
         if (CarSetIsOwnGame(defs[i], game)) continue;   // always on, no choice
-        if (!state.GetAssets().HasCarSetData(set)) continue;
+        if (!state.GetAssets().HasCarSetData(set) || !state.GetAssets().CarSetUsable(set)) continue;
 
         auto row = std::make_unique<SetRow>();
         row->carSet = set;
@@ -102,7 +108,9 @@ void NameEntry::HandleOk() {
     }
 
     state.SetPlayerName(typedName);
-    state.SetBankroll(750);
+    // DOS Street Rod 2 starts with $1200.
+    const bool dosSr2 = state.GetAssets().IsDos() && state.GetAssets().GetGame() == SrGame::SR2;
+    state.SetBankroll(dosSr2 ? 1200 : 750);
     state.StartNewGame();
     AudioManager* am = state.GetAssets().GetAudioManager();
     if (am && am->IsVictoryMusicPlaying()) am->RestartMusic();

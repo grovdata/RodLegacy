@@ -39,6 +39,8 @@ struct CarModel {
 
     int        carSet = kAmigaCarSet;
     CarSprites sprites;
+    // A Street Rod car drawn from the DOS LIB2: sprites, offsets and size are DOS ones.
+    bool       dosArt = false;
 
 
     struct {

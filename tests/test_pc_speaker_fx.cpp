@@ -124,3 +124,11 @@ TEST_CASE("Street Rod 2's loops and vibrato come out of its own data segment") {
 }
 
 }
+
+TEST_CASE("DOS Street Rod 2 timing light divisor: steady on time, alternating off it") {
+    CHECK(pcspk::Sr2TuneDivisor(0, false) == 0xC000);
+    CHECK(pcspk::Sr2TuneDivisor(0, true) == 0xC000);
+    CHECK(pcspk::Sr2TuneDivisor(3, false) == 0xB400);
+    CHECK(pcspk::Sr2TuneDivisor(-5, false) == 0xD400);
+    CHECK(pcspk::Sr2TuneDivisor(-5, true) == 0xF000);
+}

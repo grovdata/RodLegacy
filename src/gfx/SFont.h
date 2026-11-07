@@ -60,6 +60,7 @@ typedef struct {
     SDL_Surface *Surface;
     int CharPos[512];
     int MaxPos;
+    int SpaceWidth;     /* spaces have no glyph; 5 unless set */
 } SFont_Font;
 
 /*

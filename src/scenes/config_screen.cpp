@@ -600,7 +600,7 @@ fs::path RunConfigScreen(SDL_Renderer* renderer) {
     return result;
 }
 
-bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
+bool RunGamePicker(SDL_Renderer* renderer, const std::vector<GameChoice>& choices, GameChoice* picked) {
     SFont_Font* headingFont = SFont_InitFont(LoadSurfaceFromMemory(embedded_bee_png, embedded_bee_png_len));
     SFont_Font* bodyFont = SFont_InitFont(LoadSurfaceFromMemory(embedded_g1_7x8_sfont_png,
                                                                 embedded_g1_7x8_sfont_png_len));
@@ -614,22 +614,34 @@ bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
     }
     SDL_RenderSetLogicalSize(renderer, GAME_WIDTH, GAME_HEIGHT);
 
-    bool picked = false, running = true;
-    const int btnW = 120, btnH = 20, btnX = (GAME_WIDTH - btnW) / 2;
-    const SrGame games[2] = {SrGame::SR1, SrGame::SR2};
-    const char* labels[2] = {"Street Rod", "Street Rod 2"};
+    bool chosen = false, running = true;
+    // A row per game, Amiga left and DOS right.
+    const int btnW = 136, btnH = 20, gap = 8, left = (GAME_WIDTH - 2 * btnW - gap) / 2;
+    const int headH = SFont_TextHeight(headingFont);
+    const int titleGap = 20, headGap = 8, sectionGap = 22;
+    const int sectionH = headH + headGap + btnH;
+    const int titleY = (GAME_HEIGHT - (headH + titleGap + 2 * sectionH + sectionGap)) / 2;
+    const int sr1Y = titleY + headH + titleGap;
+    const int sr2Y = sr1Y + sectionH + sectionGap;
     std::vector<std::unique_ptr<Button>> buttons;
-    for (int i = 0; i < 2; ++i) {
+    const int count = static_cast<int>(choices.size());
+    for (int i = 0; i < count; ++i) {
+        const GameChoice c = choices[i];
         ButtonConfig cfg{};
-        cfg.bounds = {btnX, 80 + i * 32, btnW, btnH};
-        cfg.text = labels[i];
+        cfg.bounds = {left + (c.dos ? btnW + gap : 0), (c.game == SrGame::SR2 ? sr2Y : sr1Y) + headH + headGap,
+                      btnW, btnH};
+        cfg.text = std::string(c.dos ? " DOS" : " Amiga");
         cfg.font = bodyFont;
-        cfg.onClick = [&, i]() { *game = games[i]; picked = true; running = false; };
+        cfg.onClick = [&, c]() { *picked = c; chosen = true; running = false; };
         cfg.borderColor = {255, 255, 255, 255};
         cfg.textColor = {255, 255, 255, 255};
         buttons.push_back(std::make_unique<Button>(cfg));
     }
-    int focus = *game == SrGame::SR2 ? 1 : 0;
+    int focus = 0;
+    for (int i = 0; i < count; ++i) {
+        if (choices[i].game == picked->game && choices[i].dos == picked->dos) focus = i;
+    }
+    auto step = [&](int d) { focus = (focus + d + count) % count; };
     int stickDir = 0;
 
     while (running) {
@@ -641,10 +653,10 @@ bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
                 switch (e.key.keysym.scancode) {
                     case SDL_SCANCODE_ESCAPE:   running = false; break;
                     case SDL_SCANCODE_UP:
+                    case SDL_SCANCODE_LEFT:     step(-1); break;
                     case SDL_SCANCODE_DOWN:
-                    case SDL_SCANCODE_TAB:      focus ^= 1; break;
-                    case SDL_SCANCODE_1:        buttons[0]->SimulateClick(); break;
-                    case SDL_SCANCODE_2:        buttons[1]->SimulateClick(); break;
+                    case SDL_SCANCODE_RIGHT:
+                    case SDL_SCANCODE_TAB:      step(1); break;
                     case SDL_SCANCODE_RETURN:
                     case SDL_SCANCODE_KP_ENTER: buttons[focus]->SimulateClick(); break;
                     default: break;
@@ -652,7 +664,9 @@ bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
             } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                 switch (e.cbutton.button) {
                     case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: focus ^= 1; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:  step(-1); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: step(1); break;
                     case SDL_CONTROLLER_BUTTON_A:
                     case SDL_CONTROLLER_BUTTON_START:     buttons[focus]->SimulateClick(); break;
                     case SDL_CONTROLLER_BUTTON_B:         running = false; break;
@@ -661,14 +675,16 @@ bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
             } else if (e.type == SDL_CONTROLLERAXISMOTION && e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
                 const int dir = e.caxis.value < -Gamepad::DEADZONE ? -1 :
                                 e.caxis.value >  Gamepad::DEADZONE ?  1 : 0;
-                if (dir != 0 && dir != stickDir) focus ^= 1;
+                if (dir != 0 && dir != stickDir) step(dir);
                 stickDir = dir;
             }
             for (auto& b : buttons) b->HandleEvent(&e);
         }
 
         DrawFrame(surf);
-        SFont_WriteCenter(surf, headingFont, 30, "Pick a game");
+        SFont_WriteCenter(surf, headingFont, titleY, "Pick a game");
+        SFont_WriteCenter(surf, headingFont, sr1Y, "Street Rod 1");
+        SFont_WriteCenter(surf, headingFont, sr2Y, "Street Rod 2");
         SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
         if (tex) {
             SDL_RenderClear(renderer);
@@ -689,5 +705,5 @@ bool RunGamePicker(SDL_Renderer* renderer, SrGame* game) {
     SFont_FreeFont(bodyFont);
     SFont_FreeFont(headingFont);
     SDL_RenderSetLogicalSize(renderer, 0, 0);
-    return picked;
+    return chosen;
 }

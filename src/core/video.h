@@ -15,9 +15,9 @@ constexpr int kDefaultScale = 4;
 
 // The largest whole-number scale whose window fits the usable area of the window's display.
 int MaxScale();
-// Pure part of MaxScale: usable area and title bar height in screen points, 320x200 = GAME_WIDTH x GAME_HEIGHT.
-inline int MaxScaleFor(int usableW, int usableH, int titleBar) {
-    const int s = std::min(usableW / 320, (usableH - titleBar) / 200);
+// Pure part of MaxScale: usable area and title bar height in screen points, picture 320 x screenH.
+inline int MaxScaleFor(int usableW, int usableH, int titleBar, int screenH = 200) {
+    const int s = std::min(usableW / 320, (usableH - titleBar) / screenH);
     return s < 1 ? 1 : s;
 }
 
@@ -27,6 +27,13 @@ void SetScale(int scale);
 
 bool Fullscreen();
 void SetFullscreen(bool on);
+
+// 4:3 shows 320x200 as a CRT did, each pixel 1.2 times taller. Saved per platform, off by default.
+void LoadAspect(bool dos);
+bool Aspect43();
+void SetAspect43(bool on);
+// Height of the picture on screen in game pixels: 240 with 4:3, else 200.
+int ScreenHeight();
 
 // config.txt: window_scale (0 when unset) and fullscreen.
 int SavedScale();

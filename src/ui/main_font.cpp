@@ -1,6 +1,9 @@
 #include "ui/main_font.h"
 
 #include "core/log.h"
+#include "parsers/libp.h"
+
+#include <algorithm>
 
 SFont_Font* LoadMainFontFromExe(const std::vector<uint8_t>& srExeData, bool sr2) {
     // SR2's font tables are the same bytes, shifted.
@@ -65,4 +68,30 @@ SFont_Font* LoadMainFontFromExe(const std::vector<uint8_t>& srExeData, bool sr2)
     }
 
     return amigaFont;
+}
+
+SFont_Font* LoadDosFontFromExe(const std::vector<uint8_t>& unpackedExe, uint16_t seg, uint16_t off) {
+    constexpr int kChars = 0x7A - 0x20 + 1;
+    const std::vector<uint8_t> glyphs = DosExeRead(unpackedExe, seg, off, kChars * 9);
+    if (glyphs.empty()) return nullptr;
+    // Each glyph in its own 8-pixel cell of one strip; the space (0x20) is not encoded.
+    constexpr int kFirst = 0x21;
+    constexpr int kCount = 0x7A - kFirst + 1;
+    constexpr int kStripW = kCount * 8;
+    std::vector<uint8_t> strip(8 * kStripW, 0);
+    std::vector<int> x(kCount), w(kCount, 8), advance(kCount);
+    for (int i = 0; i < kCount; i++) {
+        const uint8_t* g = &glyphs[(kFirst - 0x20 + i) * 9];
+        x[i] = 8 * i;
+        advance[i] = g[0];
+        // SFont gives a glyph only its advance in the strip; wider, the last glyph runs into the next row.
+        w[i] = std::min(8, static_cast<int>(g[0]));
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) strip[row * kStripW + 8 * i + col] = (g[1 + row] >> (7 - col)) & 1;
+        }
+    }
+    SFont_Font* font = SFont_InitFontDirect(strip.data(), kStripW, x.data(), w.data(), advance.data(), kFirst, kCount,
+                                            8, 255, 255, 255);
+    if (font) font->SpaceWidth = glyphs[0];
+    return font;
 }

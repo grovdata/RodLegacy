@@ -1,4 +1,5 @@
 #include "dialogs/list_dialog.h"
+#include "dialogs/dos_ui.h"
 #include "core/state.h"
 #include "gfx/SFont.h"
 #include "ui/main_font.h"
@@ -90,12 +91,6 @@ void ListDialog::Draw() {
         SFont_Write(mainBitmap->GetSurface(), config.font,
                     listConfig.listBoxRect.x, rowY, listConfig.labels[i].c_str());
 
-        if (!listConfig.swatches.empty() && i < static_cast<int>(listConfig.swatches.size()) && listConfig.swatches[i]) {
-            SDL_Surface* swatch = listConfig.swatches[i];
-            int swatchX = listConfig.listBoxRect.x + listConfig.listBoxRect.w - swatch->w - 2;
-            SDL_Rect dstRect = {swatchX, rowY, swatch->w, swatch->h};
-            SDL_BlitSurface(swatch, nullptr, mainBitmap->GetSurface(), &dstRect);
-        }
     }
 
     // Optional: callers without room leave selectedItemRect empty.
@@ -115,25 +110,38 @@ void ListDialog::Draw() {
 
     // After every write: UpdateFromSurface recreates the texture and drops the colour mod.
     mainBitmap->UpdateFromSurface();
-    if (listConfig.textColor.a > 0) {
-        SDL_SetTextureColorMod(mainBitmap->GetTexture(), listConfig.textColor.r,
-                               listConfig.textColor.g, listConfig.textColor.b);
+    // A list over artwork of its own (no panel) keeps its colour; DOS's book rows are black on white too.
+    const bool panel = !config.contentAreas.empty();
+    if (listConfig.textColor.a > 0 || (SrLibDos() && panel)) {
+        const SDL_Color own = listConfig.textColor.a > 0 ? listConfig.textColor : SDL_Color{255, 255, 255, 255};
+        const SDL_Color c = panel ? dosui::PanelText(DosScheme(), own) : own;
+        SDL_SetTextureColorMod(mainBitmap->GetTexture(), c.r, c.g, c.b);
+    }
+
+    // Swatches go straight to the renderer too, or the DOS text colour mod blackens them.
+    for (int i = scrollOffset; i < lastVisible && i < static_cast<int>(listConfig.swatches.size()); i++) {
+        SDL_Surface* swatch = listConfig.swatches[i];
+        if (!swatch) continue;
+        SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, swatch);
+        if (!tex) continue;
+        const SDL_Rect dstRect = {listConfig.listBoxRect.x + listConfig.listBoxRect.w - swatch->w - 2,
+                                  listConfig.listBoxRect.y + (i - scrollOffset) * rowHeight, swatch->w, swatch->h};
+        SDL_RenderCopy(renderer, tex, nullptr, &dstRect);
+        SDL_DestroyTexture(tex);
     }
 
     // Straight to the renderer so the list's colour mod does not tint it.
     if (listConfig.selectionBoxColor.a > 0 &&
         selectedIndex >= scrollOffset && selectedIndex < lastVisible) {
-        SDL_Rect box = {listConfig.listBoxRect.x - 1,
+        SDL_Rect boxRect = {listConfig.listBoxRect.x - 1,
                         listConfig.listBoxRect.y + (selectedIndex - scrollOffset) * rowHeight - 1,
                         listConfig.listBoxRect.w + 2,
                         rowHeight + 1};
         Uint8 r, g, b, a;
         SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
-        SDL_SetRenderDrawColor(renderer, listConfig.selectionBoxColor.r,
-                               listConfig.selectionBoxColor.g,
-                               listConfig.selectionBoxColor.b,
-                               listConfig.selectionBoxColor.a);
-        SDL_RenderDrawRect(renderer, &box);
+        const SDL_Color box = dosui::Frame(DosScheme(), listConfig.selectionBoxColor);
+        SDL_SetRenderDrawColor(renderer, box.r, box.g, box.b, box.a);
+        SDL_RenderDrawRect(renderer, &boxRect);
         SDL_SetRenderDrawColor(renderer, r, g, b, a);
     }
 }

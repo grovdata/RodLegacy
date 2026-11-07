@@ -29,6 +29,11 @@ public:
     void Play(adlibfx::Sound sound, double seconds = 0);
     void Stop(adlibfx::Sound sound);
 
+    // The timing light's two "motor" drones on voices 3 and 4, bent per step by SetTuneDrones.
+    void StartTuneDrones();
+    void SetTuneDrones(int ignition);
+    void StopTuneDrones();
+
 private:
     static void SDLCALL Mix(void* userdata, Uint8* stream, int len);
     void Queue(std::vector<sr2mus::RegWrite> writes);

@@ -860,3 +860,17 @@ TEST_CASE("Street Rod 2 lays five segments of wet cement and piles only under a 
     CHECK(cementRuns > 0);
     CHECK(piles > 0);
 }
+
+TEST_CASE("full detail (DOS DS:82C6 = 0) scatters much more roadside scenery") {
+    auto count = [](int roadType) {
+        TrackData track = {};
+        srrace::RaceRng rng(0x12345678u);
+        srrace::RoadLayoutInit(track, rng, roadType);
+        int n = 0;
+        for (int i = 180; i < TRACK_SEGMENTS; ++i) {
+            n += ((track.left[i] | track.right[i]) & 0x00E0) != 0;
+        }
+        return n;
+    };
+    CHECK(count(0) > 3 * count(1));
+}

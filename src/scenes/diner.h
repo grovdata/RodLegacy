@@ -68,6 +68,8 @@ class Diner: public CarScene {
 
     // Jail: the diner behind bars, nothing clickable.
     Bitmap* jailBars = nullptr;
+    std::unique_ptr<Bitmap> dosJailBars;
+    Bitmap* BuildDosJailBars();
 
     // Phone guy: -1 when idle, otherwise the step into the 44-entry table.
     int guyStep = -1;
@@ -104,6 +106,7 @@ class Diner: public CarScene {
     bool hoodPopped = false;
     // ponytail: the original's timeout is unknown, replace once it can be read from the binary.
     static constexpr float HOOD_SECONDS = 5.0f;
+    static constexpr float DOS_HOOD_SECONDS = 800 / 72.8f;   // 800 timer ticks or a click
     bool IsHoodViewOpen() const;
     void CloseHoodView();
 
@@ -125,6 +128,9 @@ class Diner: public CarScene {
         void StartWaitressWalk(int dir);
         void ApplyWaitressFrame();
         void ApplyGuyFrame();
+        void DrawGuy();
+        bool Sr2DosWaitress() const;
+        void UpdateSr2Waitress(double deltaTime);
 
 
         void UpdateDebugInfo() override;

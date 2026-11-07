@@ -47,6 +47,8 @@ class Roster {
         // The King's. 0 when no table was set.
         int SrDriverPoolSize() const;
     public:
+        // Builds the King's car again on next use: a graphics swap changes its art.
+        void ForgetKingCar() { kingOpponentBuilt = false; }
         void SetDriverTable(const std::vector<SrDriverData>& drivers,
                             const std::vector<std::string>& names,
                             const std::vector<int>& sets);

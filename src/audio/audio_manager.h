@@ -128,6 +128,9 @@ public:
     void StartEngineBayDrone(int tuneOffset);
     void SetEngineBayTune(int tuneOffset);
     void StopEngineBayDrone();
+    // DOS Street Rod 2's timing light tone, once per step; `odd` flips each step.
+    void SetSr2TuneTone(int ignition, bool odd);
+    void StopSr2TuneTone();
 
     void StartTireRollLoop();
     void StopTireRollLoop();
@@ -246,6 +249,7 @@ private:
 
     std::unique_ptr<EngineSound> engineSound;
     std::unique_ptr<AdlibEngine> adlibEngine;
+    bool sr2TuneDrone_ = false;
     EngineSource engineSource_ = EngineSource::AMIGA;
     SfxSource sfxSource_ = SfxSource::AMIGA;
     bool sr2Game_ = false;

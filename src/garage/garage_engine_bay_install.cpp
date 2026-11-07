@@ -11,8 +11,7 @@ using EngineBaySlot = Garage::EngineBaySlot;
 using PartInstallPhase = Garage::PartInstallPhase;
 
 // Same bounds as EngineBay's overview, so slide-ins stay inside the window art.
-static const SDL_Rect kEngineBayBounds = {24, 0, 200, 189};
-static const SDL_Rect kEngineBayMask = {28, 4, 193, 181};
+
 
 static constexpr float kScrewFallDuration = 0.35f;
 static constexpr float kSlideUpDuration = 1.1f;
@@ -37,17 +36,14 @@ void Garage::PlayBayToolSound(bool seating) {
     audioManager->PlaySound(AudioSampleType::PART_MOUNT, volume / 64.0f, 3579545 / period);
 }
 
-// screwIndex 0=engine, 1=manifold-left, 2=manifold-right, 3..5=carb 0..2.
-static EngineBaySlot ScrewSlot(int screwIndex) {
-    if (screwIndex == 0) return EngineBaySlot::ENGINE;
-    if (screwIndex == 1 || screwIndex == 2) return EngineBaySlot::MANIFOLD;
-    return (EngineBaySlot)(screwIndex - 1);
-}
+// screwIndex 0=engine, 1=manifold-left, 2=manifold-right, 3..5=carb 0..2, 6..8 their second bolts.
+static EngineBaySlot ScrewSlot(int screwIndex) { return (EngineBaySlot)EngineBayScrewPart(screwIndex); }
 
-static int SlotFirstScrew(EngineBaySlot slot) { return EngineBay::GetFirstScrew((int)slot); }
-static int SlotScrewCount(EngineBaySlot slot) { return EngineBay::GetScrewCount((int)slot); }
+static int SlotScrewCount(EngineBaySlot slot) { return EngineBayScrewCount((int)slot); }
+static int SlotScrew(EngineBaySlot slot, int n) { return EngineBayScrew((int)slot, n); }
 static bool IsCarbSlot(EngineBaySlot slot) { return (int)slot >= (int)EngineBaySlot::CARB0; }
 static int CarbIndex(EngineBaySlot slot) { return (int)slot - (int)EngineBaySlot::CARB0; }
+static EngineBaySlot CarbSlotOf(int carbIndex) { return (EngineBaySlot)((int)EngineBaySlot::CARB0 + carbIndex); }
 
 static void SetSlotVisible(EngineBay* bay, EngineBaySlot slot, bool visible) {
     if (bay) bay->SetPartVisible((int)slot, visible);
@@ -70,6 +66,8 @@ static SDL_Point ScrewPos(EngineBay* bay, int screwIndex) {
 
 // ENGINE_BOLT is one image cropped from the top and bottom-aligned, so backing out grows it a third at a time.
 static SDL_Rect ScrewFrameCrop(const SDL_Point& natural, int state) {
+    // DOS has a whole picture per state instead (see ApplyEngineBayScrewGeometry).
+    if (SrLibDosSr1()) return {0, 0, natural.x, natural.y};
     int frameH = natural.y / 3;
     return {0, 0, natural.x, frameH * (state + 1)};
 }
@@ -82,11 +80,21 @@ void Garage::ApplyEngineBayScrewGeometry(int screwIndex, int bottomY) {
     DialogBitmap* db = dlg->GetBitmap("screw_" + std::to_string(screwIndex));
     if (!db) return;
 
+    if (SrLibDosSr1()) {
+        // Tight, half, loose.
+        Bitmap* screw = engineBay->GetScrewBitmap(screwIndex);
+        Bitmap* pic = state.GetAssets().GetDosLib2Sprite(89 - engineBayScrewState[screwIndex]);
+        if (screw && pic) {
+            const bool visible = screw->IsVisible();
+            *screw = *pic;
+            screw->SetVisible(visible);
+        }
+    }
     SDL_Point natural = engineBay->GetScrewNaturalSize(screwIndex);
     SDL_Rect crop = ScrewFrameCrop(natural, engineBayScrewState[screwIndex]);
     SDL_Point pos = ScrewPos(engineBay.get(), screwIndex);
     SDL_Rect logical = {pos.x, bottomY - crop.h, crop.w, crop.h};
-    ClipDialogBitmapToRect(*db, kEngineBayMask, logical);
+    ClipDialogBitmapToRect(*db, EngineBayMask(), logical);
 }
 
 void Garage::UpdateEngineBayScrewVisual(int screwIndex) {
@@ -116,9 +124,9 @@ void Garage::StartEngineBayScrewFall(int screwIndex, bool fallingOut, float dela
     engineBayScrewFallTimer[screwIndex] = 0.0f;
     if (fallingOut) {
         engineBayScrewFallFromY[screwIndex] = pos.y;
-        engineBayScrewFallToY[screwIndex] = kEngineBayBounds.y + kEngineBayBounds.h + cropH;
+        engineBayScrewFallToY[screwIndex] = EngineBayBounds().y + EngineBayBounds().h + cropH;
     } else {
-        engineBayScrewFallFromY[screwIndex] = kEngineBayBounds.y;
+        engineBayScrewFallFromY[screwIndex] = EngineBayBounds().y;
         engineBayScrewFallToY[screwIndex] = pos.y;
         bmp->SetVisible(true);
         ApplyEngineBayScrewGeometry(screwIndex, engineBayScrewFallFromY[screwIndex]);
@@ -156,18 +164,16 @@ void Garage::UpdateEngineBayScrewFallAnimations(double deltaTime) {
 
 // The engine slot also needs its ground wire unplugged.
 bool Garage::IsEngineBaySlotFullyOut(EngineBaySlot slot) {
-    int first = SlotFirstScrew(slot);
-    for (int i = first; i < first + SlotScrewCount(slot); i++) {
-        if (engineBayScrewState[i] != 2) return false;
+    for (int n = 0; n < SlotScrewCount(slot); n++) {
+        if (engineBayScrewState[SlotScrew(slot, n)] != 2) return false;
     }
     if (slot == EngineBaySlot::ENGINE && engineWireAttached) return false;
     return true;
 }
 
 bool Garage::IsEngineBaySlotFullySeated(EngineBaySlot slot) {
-    int first = SlotFirstScrew(slot);
-    for (int i = first; i < first + SlotScrewCount(slot); i++) {
-        if (engineBayScrewState[i] != 0) return false;
+    for (int n = 0; n < SlotScrewCount(slot); n++) {
+        if (engineBayScrewState[SlotScrew(slot, n)] != 0) return false;
     }
     if (slot == EngineBaySlot::ENGINE && !engineWireAttached) return false;
     return true;
@@ -215,7 +221,7 @@ void Garage::EmptyEngineBaySlot(EngineBaySlot slot) {
     // Top of the stack downwards, while the manifold is still known for counting its carbs.
     if (slot == EngineBaySlot::ENGINE || slot == EngineBaySlot::MANIFOLD) {
         for (int i = kMaxCarburetors - 1; i >= 0; i--) {
-            EmptyEngineBaySlot((EngineBaySlot)((int)EngineBaySlot::CARB0 + i));
+            EmptyEngineBaySlot(CarbSlotOf(i));
         }
     }
     if (slot == EngineBaySlot::ENGINE) EmptyEngineBaySlot(EngineBaySlot::MANIFOLD);
@@ -224,8 +230,8 @@ void Garage::EmptyEngineBaySlot(EngineBaySlot slot) {
     ReleaseEngineBayPartToSpares(slot);
     engineBaySlotPhase[idx] = PartInstallPhase::EMPTY;
 
-    int first = SlotFirstScrew(slot);
-    for (int i = first; i < first + SlotScrewCount(slot); i++) {
+    for (int n = 0; n < SlotScrewCount(slot); n++) {
+        const int i = SlotScrew(slot, n);
         engineBayScrewState[i] = 2;
         engineBayScrewFallDelay[i] = 0.0f;
         // Left to finish: cancelling it made a one-screw slot's screw vanish instead of falling.
@@ -342,7 +348,7 @@ void Garage::OnEngineBayZoneClicked(Zone& zone) {
 static void BeginSlide(const SDL_Rect& mount, SDL_Point& start, SDL_Point& end) {
     // All engine bay parts drop straight down from above, so only y moves.
     end = {mount.x, mount.y};
-    start = {mount.x, kEngineBayBounds.y - mount.h};
+    start = {mount.x, EngineBayBounds().y - mount.h};
 }
 
 void Garage::ApplyEngineBaySlideFrame(EngineBaySlot slot, int y, const SDL_Rect& mount) {
@@ -350,54 +356,54 @@ void Garage::ApplyEngineBaySlideFrame(EngineBaySlot slot, int y, const SDL_Rect&
     Dialog* dlg = engineBay->GetDialog();
     if (!dlg) return;
     DialogBitmap* db = dlg->GetBitmap(EngineBay::GetPartBitmapId((int)slot));
-    if (db) ClipDialogBitmapToRect(*db, kEngineBayMask, {mount.x, y, mount.w, mount.h});
+    if (db) ClipDialogBitmapToRect(*db, EngineBayMask(), {mount.x, y, mount.w, mount.h});
 }
 
-// From the part being fitted: a bigger block sits at a different spot.
-void Garage::StartEngineBaySlideIn(EngineBaySlot slot, AmigaLibAsset asset, const SDL_Rect& mount) {
-    int idx = (int)slot;
-    BeginSlide(mount, engineBaySlideStart[idx], engineBaySlideEnd[idx]);
-
-    if (engineBay) {
-        engineBay->SetPartAsset(idx, asset);
-        engineBay->SetPartVisible(idx, true);
-        ApplyEngineBaySlideFrame(slot, engineBaySlideStart[idx].y, mount);
+// The car, with each slot that is mid-fit showing the part going in.
+BayParts Garage::EngineBayParts() {
+    Car* car = state.GetCurrentCar();
+    BayParts p = car ? BayPartsOf(*car) : BayParts{};
+    auto fitting = [this](EngineBaySlot slot) {
+        const PartInstallPhase phase = engineBaySlotPhase[(int)slot];
+        return phase == PartInstallPhase::SLIDING_IN || phase == PartInstallPhase::SCREWING_IN;
+    };
+    if (fitting(EngineBaySlot::ENGINE)) p.engine = pendingEngine.engineType;
+    if (fitting(EngineBaySlot::MANIFOLD)) p.manifold = pendingManifold.partType.manifoldType;
+    for (int i = 0; i < kMaxCarburetors; i++) {
+        if (fitting(CarbSlotOf(i))) p.carbs[i] = pendingCarb[i].partType.carburetorType;
     }
+    return p;
+}
+
+// The phase goes first: it is what makes the layout use the part being fitted.
+void Garage::StartEngineBaySlideIn(EngineBaySlot slot) {
+    const int idx = (int)slot;
     engineBaySlotPhase[idx] = PartInstallPhase::SLIDING_IN;
     engineBaySlideTimer[idx] = 0.0f;
+    if (!engineBay) return;
+    const BayArt art = engineBay->Layout().parts[idx];
+    BeginSlide(art.rect, engineBaySlideStart[idx], engineBaySlideEnd[idx]);
+    engineBay->SetPartAsset(idx, art.asset);
+    engineBay->SetPartVisible(idx, true);
+    engineBay->UpdateZones();
+    if (slot == EngineBaySlot::ENGINE) ApplyEngineWireVisual();
+    ApplyEngineBaySlideFrame(slot, engineBaySlideStart[idx].y, art.rect);
 }
 
 void Garage::StartEngineSlideIn(const EnginePart& newEngine) {
     pendingEngine = newEngine;
-    if (engineBay) engineBay->SetPendingEngine(newEngine.engineType);
-    AmigaLibAsset asset = EngineBodyAsset(newEngine.engineType);
-    Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
-    StartEngineBaySlideIn(EngineBaySlot::ENGINE, asset,
-                          EngineBodyRect(bmp->GetNaturalSize(), newEngine.engineType));
+    StartEngineBaySlideIn(EngineBaySlot::ENGINE);
 }
 
 void Garage::StartManifoldSlideIn(const Part& newManifold) {
-    Car* car = state.GetCurrentCar();
-    if (!car) return;
     pendingManifold = newManifold;
-    ManifoldType type = newManifold.partType.manifoldType;
-    // The 2-barrel body it slides in as depends on the block it lands on.
-    AmigaLibAsset asset = ManifoldBodyAsset(type, car->GetEngineType());
-    Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
-    StartEngineBaySlideIn(EngineBaySlot::MANIFOLD, asset, ManifoldBodyRect(bmp->GetNaturalSize(), type));
+    StartEngineBaySlideIn(EngineBaySlot::MANIFOLD);
 }
 
 void Garage::StartCarbSlideIn(int carbIndex, const Part& newCarb) {
-    Car* car = state.GetCurrentCar();
-    if (!car || carbIndex < 0 || carbIndex >= kMaxCarburetors) return;
+    if (carbIndex < 0 || carbIndex >= kMaxCarburetors) return;
     pendingCarb[carbIndex] = newCarb;
-    if (engineBay) engineBay->SetPendingCarb(carbIndex, newCarb.partType.carburetorType);
-    AmigaLibAsset asset = CarbBodyAsset(newCarb.partType.carburetorType);
-    Bitmap* bmp = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, asset});
-    // Where a carb sits is decided by the manifold under it, not the carb.
-    StartEngineBaySlideIn(
-        (EngineBaySlot)((int)EngineBaySlot::CARB0 + carbIndex), asset,
-        CarbBodyRect(bmp->GetNaturalSize(), car->GetManifoldType(), car->GetEngineType(), carbIndex));
+    StartEngineBaySlideIn(CarbSlotOf(carbIndex));
 }
 
 // Re-applied per car, or a car bought while the last one's engine was out drives in unplugged.
@@ -405,13 +411,10 @@ void Garage::ApplyEngineWireVisual() {
     if (!engineBay || !engineBay->GetDialog()) return;
     DialogBitmap* db = engineBay->GetDialog()->GetBitmap("engine_wire");
     if (!db) return;
-    db->bitmap = state.GetAssets().GetBitmapAsset(
-        {LibAssetRegular, SrLibFileAmigaLibP,
-         engineWireAttached ? ENGINE_WIRE_ATTACHED : ENGINE_WIRE_DETACHED});
-    // The two arts differ in height and the dialog stretches a bitmap to its rect.
-    const SDL_Rect natural = db->bitmap->GetNaturalSize();
-    db->rect.w = natural.w;
-    db->rect.h = natural.h;
+    // The DOS connector sits elsewhere when pulled.
+    const BayArt wire = engineBay->Layout().wire[engineWireAttached ? 0 : 1];
+    db->bitmap = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, wire.asset});
+    db->rect = wire.rect;
     if (Zone* z = engineBay->GetDialog()->GetZone("wire_0")) z->SetRect(db->rect);
 }
 
@@ -428,8 +431,8 @@ void Garage::ApplyEngineBayAssemblyState() {
 
         // SCREWING_IN screws are mid drop-in - the fall animation owns them.
         if (phase == PartInstallPhase::SCREWING_IN) continue;
-        int first = SlotFirstScrew(slot);
-        for (int i = first; i < first + SlotScrewCount(slot); i++) {
+        for (int n = 0; n < SlotScrewCount(slot); n++) {
+            const int i = SlotScrew(slot, n);
             bool showing = phase != PartInstallPhase::EMPTY &&
                            phase != PartInstallPhase::SLIDING_IN &&
                            engineBayScrewState[i] < 2;
@@ -451,9 +454,8 @@ void Garage::SyncEngineBayPhasesFromCar() {
         bool fitted = engineBay->IsPartFitted(i);
         engineBaySlotPhase[i] = fitted ? PartInstallPhase::MOUNTED : PartInstallPhase::EMPTY;
         EngineBaySlot slot = (EngineBaySlot)i;
-        int first = SlotFirstScrew(slot);
-        for (int s = first; s < first + SlotScrewCount(slot); s++) {
-            engineBayScrewState[s] = fitted ? 0 : 2;
+        for (int n = 0; n < SlotScrewCount(slot); n++) {
+            engineBayScrewState[SlotScrew(slot, n)] = fitted ? 0 : 2;
         }
         if (slot == EngineBaySlot::ENGINE) engineWireAttached = fitted;
     }
@@ -473,7 +475,6 @@ void Garage::CommitEngineBaySwap(EngineBaySlot slot) {
     if (slot == EngineBaySlot::ENGINE) {
         state.RemoveSpareEngine(pendingEngine.engineType);
         car->SetEngine(pendingEngine);
-        if (engineBay) engineBay->ClearPendingEngine();
     } else if (slot == EngineBaySlot::MANIFOLD) {
         state.RemoveSpareManifold(pendingManifold.partType.manifoldType);
         // SetManifold would fill every mount; this one arrives bare.
@@ -516,9 +517,9 @@ void Garage::UpdateEngineBayInstallAnimation(double deltaTime) {
             if (engineBaySlotRejected[idx]) {
                 // Doesn't fit: the original shows it sliding in before bouncing it out. The part stays a spare.
                 engineBaySlotRejected[idx] = false;
-                if (slot == EngineBaySlot::ENGINE && engineBay) engineBay->ClearPendingEngine();
                 SetSlotVisible(engineBay.get(), slot, false);
                 engineBaySlotPhase[idx] = PartInstallPhase::EMPTY;
+                engineBay->UpdateZones();
                 bubbles[12]->SetVisible(true);  // partIncompatibleBubble
                 state.AdvanceTicks(BaySlotTicks(slot) * 4 / 3);
                 continue;
@@ -528,10 +529,9 @@ void Garage::UpdateEngineBayInstallAnimation(double deltaTime) {
             PlayBayToolSound(true);
             state.AdvanceTicks(BaySlotTicks(slot));
             engineBaySlotPhase[idx] = PartInstallPhase::SCREWING_IN;
-            int first = SlotFirstScrew(slot);
             int count = SlotScrewCount(slot);
             for (int i = 0; i < count; i++) {
-                int screwIdx = first + i;
+                int screwIdx = SlotScrew(slot, i);
                 engineBayScrewState[screwIdx] = 2;
                 StartEngineBayScrewFall(screwIdx, /*fallingOut=*/false, /*delay=*/i * kScrewFallDuration);
             }

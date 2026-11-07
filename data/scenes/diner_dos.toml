@@ -1,0 +1,30 @@
+# Street Rod DOS: SR.EXE screen 0x25, records 323-327. Challenge and "See it" follow the car (HOT_DATA block 4).
+[[zones]]
+id = "order"
+text = "Order"
+rect = [135, 60, 25, 7]
+
+[[zones]]
+id = "call"
+text = "Look for opponent"
+rect = [194, 73, 22, 46]
+
+[[zones]]
+id = "pop_hood"
+text = "Pop the hood"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "challenge_opponent"
+text = "Click to race"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "goto_garage"
+text = "Back to the garage"
+rect = [0, 157, 320, 34]
+
+[[zones]]
+id = "background"
+text = ""
+rect = [0, 0, 320, 157]

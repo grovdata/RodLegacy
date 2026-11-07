@@ -182,13 +182,15 @@ void StopRecording() {
     ShowNotice("Saved " + recordName + ".mp4");
 }
 
+bool startPending = false;
+
 void StartRecording(SDL_Renderer* renderer) {
     if (!FfmpegAvailable()) {
         LOG_INFO("Recording needs ffmpeg installed");
         ShowNotice("Recording needs ffmpeg installed");
         return;
     }
-    SDL_GetRendererOutputSize(renderer, &recordW, &recordH);
+    recorder::CaptureSize(renderer, &recordW, &recordH);
     int n = 1;
     while (fs::exists("recording_" + std::to_string(n) + ".mp4")) n++;
     recordName = "recording_" + std::to_string(n);
@@ -220,7 +222,7 @@ void StartRecording(SDL_Renderer* renderer) {
 void Capture(SDL_Renderer* renderer) {
     if (!FfmpegOpen()) return;
     int w = 0, h = 0;
-    SDL_GetRendererOutputSize(renderer, &w, &h);
+    recorder::CaptureSize(renderer, &w, &h);
     if (w != recordW || h != recordH) {
         StopRecording();   // the window changed size; ffmpeg's input size is fixed
         return;
@@ -247,11 +249,23 @@ void Toggle(SDL_Renderer* renderer) {
     if (FfmpegOpen()) {
         StopRecording();
     } else {
-        StartRecording(renderer);
+        startPending = true;   // started in Frame, where the frame being captured is the render target
+    }
+}
+
+void CaptureSize(SDL_Renderer* renderer, int* w, int* h) {
+    if (SDL_Texture* target = SDL_GetRenderTarget(renderer)) {
+        SDL_QueryTexture(target, nullptr, nullptr, w, h);
+    } else {
+        SDL_GetRendererOutputSize(renderer, w, h);
     }
 }
 
 void Frame(SDL_Renderer* renderer) {
+    if (startPending) {
+        startPending = false;
+        StartRecording(renderer);
+    }
     Capture(renderer);
     DrawNotice();
 }

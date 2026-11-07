@@ -43,6 +43,17 @@ enum StandardCarColor {
 #define PAL_CAR_COLOR_TURQUOISE    {0x0063, 0x0064, 0x0085, 0x0096, 0x00B7, 0x00C8, 0x00D9, 0x00FB, 0x00FD}
 #define PAL_CAR_COLOR_KING         {0x0023, 0x0034, 0x0245, 0x0256, 0x0267, 0x0389, 0x06BC, 0x07DD, 0x09FF}
 
+// The DOS games have only the first 6 paints. Set for the DOS version.
+inline bool g_dosPaints = false;
+constexpr int kDosPaintCount = 6;
+
+// The DOS paint nearest to an Amiga-only one, by its dark shade; the King's paint is left alone.
+inline StandardCarColor NearestDosPaint(StandardCarColor col) {
+    static constexpr StandardCarColor kNearest[CarColorCount] = {
+        CarColorRed, CarColorCyan, CarColorLightGreen, CarColorMagenta, CarColorNavy, CarColorGrey,
+        CarColorMagenta, CarColorCyan, CarColorRed, CarColorRed, CarColorRed, CarColorLightGreen, CarColorCyan};
+    return col >= 0 && col < CarColorCount ? kNearest[col] : col;
+}
 
 std::vector<uint16_t> GetStandardCarColor(StandardCarColor col);
 

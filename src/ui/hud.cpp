@@ -14,6 +14,11 @@ HUD::HUD(const Palette& rgbPal, int backgroundColorIndex, int fontColorIndex) {
     textBitmap->SetVisible(true);
     SrLibColor backgroundColor = rgbPal[backgroundColorIndex];
     SrLibColor fontColor = rgbPal[fontColorIndex];
+    if (SrLibDos()) {
+        // DOS scheme 11: text colour 11 on fill colour 2, the same pens in both games.
+        backgroundColor = DOS_PALETTE[2];
+        fontColor = DOS_PALETTE[11];
+    }
     
     this->backgroundColor = backgroundColor;
     this->fontColor = fontColor;

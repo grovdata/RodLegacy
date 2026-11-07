@@ -84,7 +84,8 @@ void RoadLayoutInit(TrackData& track, RaceRng& rng, int roadType = 1,
 
 // Regenerates segments 380 onwards from the shape sequence for variant 0..9, writing curve/elev/flags and
 // preserving the object bits the source's mask names.
+// roadType sets the centre-dash period (roadType*4+4), as in RoadLayoutInit.
 void GenerateTrackShapes(TrackData& track, int variant,
-                         TrackGenSource source = TrackGenSource::StreetRod);
+                         TrackGenSource source = TrackGenSource::StreetRod, int roadType = 1);
 
 }

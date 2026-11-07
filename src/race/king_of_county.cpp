@@ -21,6 +21,18 @@ KingOfCounty::KingOfCounty(bool wonGame)
 void KingOfCounty::Init(bool debugMode) {
     Scene::Init(debugMode);
 
+    // hall_of_fame_screen (0000:339f) draws the wall after pal_swap: DS:0462's registers, pen 0 light blue.
+    if (SrLibDosSr1()) {
+        AssetManager& assets = state.GetAssets();
+        const Palette swapped = DosPaletteFromRegisters(assets.ReadDosExe(AssetManager::kDosDgroup, 0x0462, 16));
+        dosWall = assets.DecodeDosLib1(DOS_LIB1_KING_STREET_RODDERS, &swapped);
+        if (dosWall) {
+            dosWall->SetPosition(0, 0);
+            dosWall->SetVisible(true);
+            background = dosWall.get();
+        }
+    }
+
     auto entries = state.LoadHallDat();
 
     if (wonGame) {
@@ -53,8 +65,9 @@ void KingOfCounty::Init(bool debugMode) {
     rows.clear();
     int count = std::min((int)entries.size(), 10);
     for (int i = 0; i < count; i++) {
-        int y = TABLE_START_Y + i * ROW_HEIGHT;
-        const uint32_t color = COLOR_TEXT;
+        int y = (SrLibDos() ? 0x3B : TABLE_START_Y) + i * ROW_HEIGHT;
+        // DOS EGA/VGA (one driver, -2): pen 4, white in the swapped palette.
+        const uint32_t color = SrLibDosSr1() ? 0xFFFFFFFF : COLOR_TEXT;
 
         Row row;
         row.name.Init(font, NAME_X, y, color);

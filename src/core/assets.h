@@ -73,6 +73,8 @@ public:
 
     // True when path holds that game's disks, loose or inside its zip.
     static bool GameAvailable(const fs::path& path, SrGame which);
+    // The DOS version's files, loose or in sr1pc.zip / sr2pc.zip. It also needs the Amiga game.
+    static bool DosAvailable(const fs::path& path, SrGame which);
     // True when path holds either game.
     static bool ValidateGamePath(const fs::path& path);
     static fs::path FindGameDirectory();
@@ -131,7 +133,7 @@ public:
     void SetCarSetEnabled(int carSet, bool enabled);
 
     void Init(const fs::path& validatedPath, bool muteAudio = false,
-              SrGame whichGame = SrGame::SR1);
+              SrGame whichGame = SrGame::SR1, bool dosVersion = false);
 
     // Which game is being played. Fixed at Init; the others are only sources
     // of cars and drivers.
@@ -159,6 +161,10 @@ public:
     // Another game's executable, for tables only it carries.
     byte_vector& GetSrExeData(SrGame which);
     const byte_vector& GetDosSrExeUnpacked() const { return dosSrExeUnpacked_vec; }
+    // SR.EXE's data at seg:off; empty when the exe or range is missing.
+    static constexpr uint16_t kDosDgroup = DOS_SR1_DGROUP;
+    static constexpr uint16_t kDosSr2Dgroup = DOS_SR2_DGROUP;
+    byte_vector ReadDosExe(uint16_t seg, uint16_t off, size_t n) const;
 
     AudioManager* GetAudioManager() { return audioManager; }
     const fs::path& GetBasePath() const { return gameBasePath; }
@@ -198,6 +204,33 @@ public:
     int GetRaceSpeed() const;
     void SetRaceSpeed(int hz);
 
+    // The DOS version, picked at startup: its art and layouts (sr1pc.zip / sr2pc.zip) and its rules where they
+    // differ.
+    bool IsDos() const { return dos; }
+    const byte_vector& GetDosSr2Shp() const { return dosSr2Shp; }
+    const byte_vector& GetDosHotData() const { return dosHotData; }
+    const std::pair<int, std::vector<DOSBitmapEntry_t>>& GetDosLib2Entries() const { return dosLib2Entries; }
+    // A DOS LIB2 sprite, repainted with a car colour ramp when one is given. sr1Lib: Street Rod's LIB2 in the
+    // Street Rod 2 DOS version, for its Street Rod cars.
+    Bitmap* GetDosLib2Sprite(int index, const std::vector<uint16_t>& carPalette = {}, bool sr1Lib = false);
+    // A DOS picture by SR.EXE id (LIB1 n, LIB2 1000 + n, LIB3 2000 + n) with the car's paint in dark/light.
+    std::unique_ptr<Bitmap> DecodeDosPicture(int pic, const std::vector<uint16_t>& carPalette, int darkEntry,
+                                             int lightEntry, bool sr1Lib = false);
+    // The Street Rod 2 DOS version's Street Rod cars: Street Rod's DOS LIB2 and HOT_DATA (sr1pc.zip).
+    bool HasSr1DosCars() const { return !sr1DosLib2.empty() && !sr1DosHotData.empty(); }
+    const byte_vector& GetSr1DosHotData() const { return sr1DosHotData; }
+    const std::pair<int, std::vector<DOSBitmapEntry_t>>& GetSr1DosLib2Entries() const { return sr1DosLib2Entries; }
+    // Whether a car set can be played: the Street Rod 2 DOS version has Street Rod's cars only in DOS art.
+    bool CarSetUsable(int carSet) const;
+    // A DOS picture's colour indices, row by row; empty when it is not there.
+    std::vector<uint8_t> DosPictureIndices(int pic, int* w, int* h);
+    // A DOS LIB1 picture of the caller's own, in the game palette or the one given.
+    std::unique_ptr<Bitmap> DecodeDosLib1(int index, const Palette* palette = nullptr);
+    // A DOS LIB2 picture cut out by a separate mask picture: plane 0, a set bit is see-through.
+    Bitmap* GetDosLib2Masked(int index, int maskIndex);
+    // True where a DOS mask picture's plane 0 bit is clear: the part drawn in front. Row-major, w*h.
+    std::vector<bool> GetDosLib2MaskFront(int maskIndex);
+
     // F6 recordings are this many times 320x200, 1 to 4. record_scale=N, config file only.
     int GetRecordScale() const { return recordScale; }
 
@@ -211,6 +244,7 @@ private:
     bool sr2FixBugs = false;
     bool smoothRacing = false;
     bool skipIntro = false;
+    bool dos = false;
     int recordScale = 2;
     fs::path gameBasePath;
     SrGame   game = SrGame::SR1;
@@ -225,6 +259,23 @@ private:
     AnimatedBitmap* carDecals;
 
     byte_vector lib2Data_vec;
+    // The DOS libraries and data, loaded for the DOS art.
+    byte_vector dosLib1;
+    byte_vector dosLib2;
+    std::pair<int, std::vector<DOSBitmapEntry_t>> dosLib1Entries;
+    std::pair<int, std::vector<DOSBitmapEntry_t>> dosLib2Entries;
+    byte_vector dosLib3;
+    byte_vector dosSr2Shp;
+    std::pair<int, std::vector<DOSBitmapEntry_t>> dosLib3Entries;
+    byte_vector dosHotData;
+    byte_vector sr1DosLib2;
+    std::pair<int, std::vector<DOSBitmapEntry_t>> sr1DosLib2Entries;
+    byte_vector sr1DosHotData;
+    std::map<AssetPaletteKey, std::unique_ptr<Bitmap>> sr1DosLib2Cache;
+    // Keyed by the lib.p id the DOS picture stands in for.
+    std::map<int, std::unique_ptr<Bitmap>> dosArtCache;
+    std::map<AssetPaletteKey, std::unique_ptr<Bitmap>> dosLib2Cache;
+    std::map<std::pair<int, int>, std::unique_ptr<Bitmap>> dosMaskedCache;
     std::pair<int, std::vector<DOSBitmapEntry_t>> dosImageEntries;
     std::vector<std::unique_ptr<Bitmap>> dosDecalBitmaps;
 
@@ -278,11 +329,21 @@ private:
     void InitStockPalettes();
     void InitAudio(bool muteAudio = false);
     void InitDosAssets();
+    void InitDosArt();
+    void LoadCarDecals();
+    AnimatedBitmap* amigaDecals = nullptr;     // lib.p's sheet, cropped once
+    Bitmap* GetDosArt(const Asset& asset);
+    struct DosLibRef {
+        byte_vector& data;
+        std::pair<int, std::vector<DOSBitmapEntry_t>>& entries;
+    };
+    DosLibRef DosLib(int pic, bool sr1Lib = false);
     void InitCarSets();
     // nullptr if the index is outside the lib. Pass a colour ramp to repaint the body.
     std::unique_ptr<Bitmap> DecodeDosSprite(byte_vector& libData,
         const std::pair<int, std::vector<DOSBitmapEntry_t>>& entries, int index,
-        const std::vector<uint16_t>* carPalette = nullptr);
+        const std::vector<uint16_t>* carPalette = nullptr, bool sheet = false,
+        int darkEntry = DOS_CAR_SHADE_DARK, int lightEntry = DOS_CAR_SHADE_LIGHT, const Palette* fixedPalette = nullptr);
     byte_vector LoadDosDataFile(const fs::path& loosePath, const fs::path& zipPath,
         const std::string& zipEntry, const char* what);
     fs::path ResolvePath(fs::path relativePath);

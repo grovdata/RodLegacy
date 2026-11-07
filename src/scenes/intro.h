@@ -36,4 +36,11 @@ private:
     int plateTicks = 0;
     bool leaving = false;
     bool musicStarted = false;
+
+    // DOS: "California Dreams presents", the title, the credits plate.
+    std::unique_ptr<Bitmap> dosPics[3];
+    int dosStage = -1;
+    bool dosSr2 = false;
+    Uint64 dosStageMs = 0;
+    void NextDosStage();
 };

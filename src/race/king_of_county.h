@@ -28,6 +28,7 @@ private:
     std::string editName;
     std::string shownName;
     Uint64 caretStart = 0;
+    std::unique_ptr<Bitmap> dosWall;   // SR1 DOS: LIB1 #4 in the swapped palette
     void CommitName();
 
 public:

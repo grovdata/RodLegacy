@@ -70,6 +70,54 @@ void AdlibSfx::Play(adlibfx::Sound sound, double seconds) {
     Queue(adlibfx::Build(sound, patches, seconds > 0 ? seconds : 3600.0, std::rand() % 8));
 }
 
+namespace {
+const sr2mus::Patch* Motor(const std::vector<sr2mus::Patch>& bank) {
+    for (const sr2mus::Patch& p : bank) {
+        if (p.name == "motor") return &p;
+    }
+    return nullptr;
+}
+}
+
+void AdlibSfx::StartTuneDrones() {
+    const sr2mus::Patch* motor = Motor(patches);
+    if (!motor) return;
+    std::vector<sr2mus::RegWrite> w;
+    for (int ch : {3, 4}) {
+        sr2mus::EffectVoice(w, *motor, ch, 0x40, 0x18, 0, static_cast<uint32_t>(3600 * sr2mus::kOplRate));
+        sr2mus::EffectBend(w, ch, 0x18, 0, 6, 1);
+    }
+    std::stable_sort(w.begin(), w.end(), [](const sr2mus::RegWrite& a, const sr2mus::RegWrite& b) {
+        return a.sample < b.sample;
+    });
+    Queue(std::move(w));
+}
+
+void AdlibSfx::SetTuneDrones(int ignition) {
+    const sr2mus::Patch* motor = Motor(patches);
+    if (!motor) return;
+    const int volume = (ignition == 0 ? 0 : -8) + 0x52;
+    std::vector<sr2mus::RegWrite> w;
+    sr2mus::EffectBend(w, 3, 0x18, ((ignition + 0x10) * 2) << 8, 6, 0);
+    sr2mus::EffectLevel(w, *motor, 3, volume, 0);
+    sr2mus::EffectBend(w, 4, 0x18, (ignition * 3 + 0x20) << 8, 6, 0);
+    sr2mus::EffectLevel(w, *motor, 4, volume, 0);
+    Queue(std::move(w));
+}
+
+void AdlibSfx::StopTuneDrones() {
+    if (device == 0) return;
+    SDL_LockAudioDevice(device);
+    pending.erase(std::remove_if(pending.begin(), pending.end(), [](const sr2mus::RegWrite& r) {
+                      const int ch = r.reg & 0x0F;
+                      return (ch == 3 || ch == 4) && ((r.reg & 0xF0) == 0xA0 || (r.reg & 0xF0) == 0xB0);
+                  }), pending.end());
+    for (int ch : {3, 4}) {
+        pending.insert(pending.begin(), sr2mus::RegWrite{sample.load(), static_cast<uint16_t>(0xB0 + ch), 0});
+    }
+    SDL_UnlockAudioDevice(device);
+}
+
 void AdlibSfx::Stop(adlibfx::Sound sound) {
     if (device == 0) return;
     const int ch = adlibfx::Voice(sound);

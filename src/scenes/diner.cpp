@@ -37,7 +37,9 @@ Diner::Diner() : CarScene(DinerBackground()) {
     isPaused = false;
     challenge = std::make_unique<Challenge>();
 
-    zones = SceneLayout::Load(state.GetAssets().GetGame() == SrGame::SR2 ? embedded_diner_sr2_toml
+    zones = SceneLayout::Load(state.GetAssets().GetGame() == SrGame::SR2
+                                  ? (SrLibDosSr2() ? embedded_diner_dos_sr2_toml : embedded_diner_sr2_toml)
+                              : SrLibDosSr1()                          ? embedded_diner_dos_toml
                                                                           : embedded_diner_toml);
 
     GetZone("goto_garage").onClick = [this] {
@@ -55,9 +57,13 @@ Diner::Diner() : CarScene(DinerBackground()) {
         if (sceneTransition != SCENE_SOLID) return;
         if (!OpponentPresent()) return;
         // One look per challenger; a second try just annoys him.
-        if (hoodPopped) { challenge->Taunt(); return; }
+        // DOS: "Chicken!", for a second look and for the King, who won't open his.
+        const bool dos = state.GetAssets().IsDos();
+        if (hoodPopped || (dos && state.IsKingOpponent(currentOpponent))) { challenge->Taunt(dos); return; }
         hoodPopped = true;
         hoodTimer = 0.0f;
+        // DOS: opponent_car_view costs 0x111 (half an hour).
+        if (state.GetAssets().IsDos()) state.AdvanceTicks(150);
         // Rebuilt per opponent: the parts drawn are baked in at construction.
         hoodView = std::make_unique<EngineBayView>(*currentOpponent->car, state,
                                                    [this] { CloseHoodView(); });
@@ -83,9 +89,22 @@ void Diner::Init(bool debugMode) {
     SetAudioManager(state.GetAssets().GetAudioManager());
 
     // The strip is the road edge the car sits behind. SR2's is the rail, from y=162 to the bottom of the art.
-    if (state.GetAssets().GetGame() == SrGame::SR2) {
+    if (SrLibDosSr2()) {
+        // The man is painted onto the background; the car's bottom 8 rows stay behind the road edge.
+        if (Bitmap* man = state.GetAssets().GetDosLib2Sprite(149)) {
+            SDL_Rect dst = {288, 87, man->GetSurface()->w, man->GetSurface()->h};
+            SDL_BlitSurface(man->GetSurface(), nullptr, background->GetSurface(), &dst);
+            background->UpdateFromSurface();
+        }
+        roadMaskSrcRect = {0, 0xA8 - 7, 320, 8};
+        roadMaskDestRect = {0, 0, 320, 8};
+    } else if (state.GetAssets().GetGame() == SrGame::SR2) {
         roadMaskSrcRect = {0, 162, 320, 28};
         roadMaskDestRect = {0, 0, 320, 28};
+    } else if (SrLibDosSr1()) {
+        // DOS: the car's bottom 8 rows stay behind the road edge.
+        roadMaskSrcRect = {0, 156, 320, 8};
+        roadMaskDestRect = {0, 0, 320, 8};
     }
     roadMaskSurface.reset(SDL_CreateRGBSurface(0, roadMaskSrcRect.w, roadMaskSrcRect.h, 32, 0, 0, 0, 0));
     SDL_BlitSurface(background->GetSurface(), &roadMaskSrcRect, roadMaskSurface.get(), &roadMaskDestRect);
@@ -98,16 +117,54 @@ void Diner::Init(bool debugMode) {
 
     // Street Rod 2's drive-in has no waitress, phone guy, screen mask or jail overlay on the Amiga.
     const bool sr2 = state.GetAssets().GetGame() == SrGame::SR2;
+    // DOS Street Rod 2's jail has bars, the Amiga's none.
+    if (SrLibDosSr2()) {
+        jailBars = BuildDosJailBars();
+        jailBars->SetPosition(0, 0);
+        jailBars->SetVisible(true);
+    }
+    if (SrLibDosSr2() && !waitressAnim[0]) {
+        // The car-hop walks behind what the mask picture marks: the cars, posts and the man.
+        for (int d = 0; d < 2; ++d) {
+            Bitmap* sheet = state.GetAssets().GetDosLib2Sprite(d == 0 ? 113 : 114);
+            if (!sheet) continue;
+            waitressAnim[d] = std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{0, srdiner::kSr2WaitressY, 32, 52});
+            std::vector<SDL_Rect> frames;
+            for (int i = 0; i < 11; ++i) {
+                frames.push_back({(i % srdiner::kSr2WaitressColumns[d]) * 32, (i / srdiner::kSr2WaitressColumns[d]) * 52, 32, 52});
+            }
+            waitressAnim[d]->SetAnimationFrames(frames);
+            waitressAnim[d]->Stop();
+            waitressAnim[d]->SetVisible(false);
+        }
+        const std::vector<bool> front = state.GetAssets().GetDosLib2MaskFront(112);
+        maskedScreenBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, 320, 52, 32, SDL_PIXELFORMAT_RGBA8888));
+        background->CreateMask([&](int x, int y) { return front.size() == 320 * 52 && front[y * 320 + x]; },
+                               maskedScreenBackground.get(), {0, srdiner::kSr2WaitressY, 320, 52});
+        maskedScreenBackgroundTexture.reset(SDL_CreateTextureFromSurface(renderer, maskedScreenBackground.get()));
+        SDL_SetTextureBlendMode(maskedScreenBackgroundTexture.get(), SDL_BLENDMODE_BLEND);
+    }
     if (!sr2) {
         LoadActors();
 
-        jailBars = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, JAIL});
+        jailBars = SrLibDosSr1() ? BuildDosJailBars()
+                                    : state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, JAIL});
         jailBars->SetPosition(0, 0);
         jailBars->SetVisible(true);
     }
 
-    Bitmap* screenMaskBitmap =
-        sr2 ? nullptr : state.GetAssets().GetBitmapAsset({LibAssetMask, SrLibFileAmigaLibP, DINER_SCREEN_MASK});
+    if (!sr2 && SrLibDosSr1()) {
+        // The car-hop walks behind what the mask picture marks.
+        const std::vector<bool> front = state.GetAssets().GetDosLib2MaskFront(140);
+        maskedScreenBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, 256, 41, 32, SDL_PIXELFORMAT_RGBA8888));
+        background->CreateMask([&](int x, int y) { return front.size() >= 256 * 41 && front[y * 256 + x]; },
+                               maskedScreenBackground.get(), {0, 68, 256, 41});
+        maskedScreenBackgroundTexture.reset(SDL_CreateTextureFromSurface(renderer, maskedScreenBackground.get()));
+        SDL_SetTextureBlendMode(maskedScreenBackgroundTexture.get(), SDL_BLENDMODE_BLEND);
+    }
+
+    Bitmap* screenMaskBitmap = sr2 || SrLibDosSr1()
+        ? nullptr : state.GetAssets().GetBitmapAsset({LibAssetMask, SrLibFileAmigaLibP, DINER_SCREEN_MASK});
     if (screenMaskBitmap) {
         maskedScreenBackground.reset(SDL_CreateRGBSurfaceWithFormat(0, 256, 41, 32, SDL_PIXELFORMAT_RGBA8888));
         background->CreateMask(screenMaskBitmap->GetSurface(), maskedScreenBackground.get(), {0, 68, 256, 41});
@@ -120,6 +177,29 @@ void Diner::Init(bool debugMode) {
     initStartTime = GameTicks();
 }
 
+// DOS jail bars: the frame's top and bottom, the posts and the two side halves.
+Bitmap* Diner::BuildDosJailBars() {
+    dosJailBars = std::make_unique<Bitmap>(GAME_WIDTH, 190, 32);
+    SDL_Surface* dst = dosJailBars->GetSurface();
+    SDL_FillRect(dst, nullptr, SDL_MapRGBA(dst->format, 0, 0, 0, 0));
+    // SR2: the same layout from its own pictures.
+    const bool sr2 = state.GetAssets().GetGame() == SrGame::SR2;
+    auto blit = [&](int pic, SDL_Rect src, int x, int y) {
+        if (sr2) pic = pic == 256 ? 154 : pic == 257 ? 155 : 153;
+        Bitmap* b = state.GetAssets().GetDosLib2Sprite(pic);
+        if (!b) return;
+        SDL_Rect to = {x, y, src.w, src.h};
+        SDL_BlitSurface(b->GetSurface(), &src, dst, &to);
+    };
+    blit(256, {0, 0, 320, 5}, 0, 0);
+    blit(256, {0, 5, 320, 36}, 0, 190 - 36);
+    for (int x : {40, 96, 152, 208, 264}) blit(257, {0, 0, 16, 149}, x, 5);
+    blit(255, {0, 0, 32, 149}, 0, 5);
+    blit(255, {32, 0, 32, 149}, 288, 5);
+    dosJailBars->UpdateFromSurface();
+    return dosJailBars.get();
+}
+
 Diner::~Diner() {
     opponentCarBitmaps.clear();
     carBitmap = nullptr;
@@ -127,7 +207,7 @@ Diner::~Diner() {
 
 SDL_Point Diner::GetCarIdlePosition() {
     if (!currentOpponent) return {80, 95};
-    int x = SrLibQueryGetCarIdleX(SCENE_DINER);
+    int x = SrLibQueryGetCarIdleX(SCENE_DINER, currentOpponent->car->GetModel().width);
     int y = SrLibQueryGetCarRoofYOffset(SCENE_DINER, currentOpponent->car->GetModel().height,
                                        state.GetAssets().GetGame());
     return {x, y};
@@ -139,22 +219,33 @@ using namespace srdiner;
 void Diner::LoadActors() {
     if (guyAnim[0]) return;
 
-    const AmigaLibAsset guySheets[2] = {PHONEBOOK_GUY_1, PHONEBOOK_GUY};
-    for (int s = 0; s < 2; ++s) {
-        Bitmap* sheet = state.GetAssets().GetBitmapAsset({LibAssetSpritesheet, SrLibFileAmigaLibP, guySheets[s]});
-        guyAnim[s] = std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{kGuyX, kGuyBottomY - kGuyRowH[0], kGuyFrameW, kGuyRowH[0]});
-        // The two sheets differ in width (192 and 200), so clip the fixed 40-wide cell rather than stretch it.
-        const int sheetW = sheet->GetSurface()->w;
-        const int sheetH = sheet->GetSurface()->h;
+    if (SrLibDosSr1()) {
+        Bitmap* sheet = state.GetAssets().GetDosLib2Sprite(kDosGuySheet);
+        guyAnim[0] = std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{kDosGuyX, kDosGuyY, kDosGuyCellW, kDosGuyCellH});
         std::vector<SDL_Rect> frames;
-        for (int cell = 0; cell < 10; ++cell) {
-            const int row = cell / 5;
-            const int x = (cell % 5) * kGuyFrameW;
-            const int y = row == 0 ? 0 : kGuyRowH[0];
-            frames.push_back({x, y, std::min(kGuyFrameW, sheetW - x), std::min(kGuyRowH[row], sheetH - y)});
+        for (int cell = 0; cell < 14; ++cell) {
+            frames.push_back({(cell % 7) * kDosGuyCellW, (cell / 7) * kDosGuyCellH, kDosGuyCellW, kDosGuyCellH});
         }
-        guyAnim[s]->SetAnimationFrames(frames);
-        guyAnim[s]->Stop();   // stepped from the table, never free-running
+        guyAnim[0]->SetAnimationFrames(frames);
+        guyAnim[0]->Stop();
+    } else {
+        const AmigaLibAsset guySheets[2] = {PHONEBOOK_GUY_1, PHONEBOOK_GUY};
+        for (int s = 0; s < 2; ++s) {
+            Bitmap* sheet = state.GetAssets().GetBitmapAsset({LibAssetSpritesheet, SrLibFileAmigaLibP, guySheets[s]});
+            guyAnim[s] = std::make_unique<AnimatedBitmap>(sheet, SDL_Rect{kGuyX, kGuyBottomY - kGuyRowH[0], kGuyFrameW, kGuyRowH[0]});
+            // The two sheets differ in width (192 and 200), so clip the fixed 40-wide cell rather than stretch it.
+            const int sheetW = sheet->GetSurface()->w;
+            const int sheetH = sheet->GetSurface()->h;
+            std::vector<SDL_Rect> frames;
+            for (int cell = 0; cell < 10; ++cell) {
+                const int row = cell / 5;
+                const int x = (cell % 5) * kGuyFrameW;
+                const int y = row == 0 ? 0 : kGuyRowH[0];
+                frames.push_back({x, y, std::min(kGuyFrameW, sheetW - x), std::min(kGuyRowH[row], sheetH - y)});
+            }
+            guyAnim[s]->SetAnimationFrames(frames);
+            guyAnim[s]->Stop();   // stepped from the table, never free-running
+        }
     }
     ApplyGuyFrame();   // puts him at the phone on his resting frame
 
@@ -185,8 +276,16 @@ void Diner::StartWaitressWalk(int dir) {
 }
 
 void Diner::ApplyWaitressFrame() {
+    if (!waitressAnim[0] || !waitressAnim[1]) return;
     if (waitressStep < 0) {
         for (int d = 0; d < 2; ++d) waitressAnim[d]->SetVisible(false);
+        return;
+    }
+    if (Sr2DosWaitress()) {
+        for (int d = 0; d < 2; ++d) waitressAnim[d]->SetVisible(d == waitressDir);
+        waitressAnim[waitressDir]->SetFrame(kSr2WaitressFrames[waitressDir][waitressStep] - 1);
+        waitressAnim[waitressDir]->SetPosition(Sr2WaitressX(waitressDir, waitressStep), kSr2WaitressY);
+        waitressAnim[waitressDir]->SetDimensions(32, 52);
         return;
     }
     // Standing borrows 335's upright pose whichever way she was headed.
@@ -200,7 +299,64 @@ void Diner::ApplyWaitressFrame() {
     waitressAnim[sheet]->SetDimensions(r.w, r.h);
 }
 
+bool Diner::Sr2DosWaitress() const {
+    return SrLibDosSr2() && waitressAnim[0] && waitressAnim[1];
+}
+
+// In at 13% once she has been away three rolls, straight back out at 8%; out at 40%. She stays on her last frame
+// while she waits.
+void Diner::UpdateSr2Waitress(double deltaTime) {
+    if (waitressStep >= 0) {
+        waitressStepTimer += static_cast<float>(deltaTime) * 1000.0f;
+        while (waitressStepTimer >= kSr2WaitressStepMs) {
+            waitressStepTimer -= kSr2WaitressStepMs;
+            if (++waitressStep >= kSr2WaitressSteps) {
+                const int dir = waitressDir;
+                waitressStep = -1;
+                waitressOnScreen = (dir == 0);
+                ApplyWaitressFrame();
+                if (dir == 0) waitressAnim[0]->SetVisible(true);
+                if (waitressTurnAround) {
+                    waitressTurnAround = false;
+                    StartWaitressWalk(1);
+                }
+                return;
+            }
+        }
+        ApplyWaitressFrame();
+        return;
+    }
+    dinerRollTimer += static_cast<float>(deltaTime);
+    if (dinerRollTimer < ROLL_SECONDS) return;
+    dinerRollTimer = 0.0f;
+    if (state.IsJailed()) return;
+    std::uniform_int_distribution<int> roll100(0, 99);
+    if (!waitressOnScreen) {
+        if (++waitressWaits >= 3 && roll100(RandomEngine()) < 13) {
+            waitressWaits = 0;
+            waitressTurnAround = roll100(RandomEngine()) < 8;
+            StartWaitressWalk(0);
+        }
+    } else if (roll100(RandomEngine()) < 0x28) {
+        waitressOnScreen = false;
+        StartWaitressWalk(1);
+    }
+}
+
+// DOS: the background holds the resting dancer, so only a dance draws.
+void Diner::DrawGuy() {
+    if (SrLibDosSr1() && guyStep < 0) return;
+    for (auto& g : guyAnim) if (g) g->Draw();
+}
+
 void Diner::ApplyGuyFrame() {
+    if (SrLibDosSr1()) {
+        guyAnim[0]->SetFrame(guyStep >= 0 ? kDosGuySteps[guyStep][0] : kDosGuyRestCell);
+        guyAnim[0]->SetPosition(kDosGuyX, kDosGuyY);
+        guyAnim[0]->SetDimensions(kDosGuyCellW, kDosGuyCellH);
+        guyAnim[0]->SetVisible(true);
+        return;
+    }
     const int frame = guyStep >= 0 ? kGuyFrames[guyStep] : 0;
     const int sheet = frame / 10;
     for (int s = 0; s < 2; ++s) guyAnim[s]->SetVisible(s == sheet);
@@ -212,15 +368,20 @@ void Diner::ApplyGuyFrame() {
 }
 
 void Diner::UpdateActors(double deltaTime) {
+    if (Sr2DosWaitress()) {
+        UpdateSr2Waitress(deltaTime);
+        return;
+    }
     if (!guyAnim[0]) return;
     const float dtMs = static_cast<float>(deltaTime) * 1000.0f;
 
     if (guyStep >= 0) {
         guyHoldTimer += dtMs;
-        const float hold = kGuyHold[kGuyFrames[guyStep]] * GUY_STEP_MS;
+        const bool dos = SrLibDosSr1();
+        const float hold = dos ? kDosGuySteps[guyStep][1] * kDosTickMs : kGuyHold[kGuyFrames[guyStep]] * GUY_STEP_MS;
         if (guyHoldTimer >= hold) {
             guyHoldTimer -= hold;
-            if (++guyStep >= kGuySteps) guyStep = -1;
+            if (++guyStep >= (dos ? 31 : kGuySteps)) guyStep = -1;
         }
         ApplyGuyFrame();
     }
@@ -309,6 +470,8 @@ void Diner::DrawScene() {
     // With no car there is nothing to challenge or look under, so these zones stay off.
     SetZoneEnabled("pop_hood", OpponentPresent());
     SetZoneEnabled("challenge_opponent", OpponentPresent());
+    if (SrLibDosSr1() && !OpponentPresent()) SetZoneRect("call", {194, 73, 22, 46});
+    if (SrLibDosSr2() && !OpponentPresent()) SetZoneRect("call", {296, 87, 25, 33});
 
     UpdateActors(deltaTime);
     if (carBitmap && state.GetAssets().GetGame() == SrGame::SR2) carBitmap->SetShadowVisible(false);
@@ -316,17 +479,16 @@ void Diner::DrawScene() {
     // He shuts the hood himself after a while - no studying it at leisure.
     if (IsHoodViewOpen()) {
         hoodTimer += static_cast<float>(deltaTime);
-        if (hoodTimer >= HOOD_SECONDS) CloseHoodView();
+        if (hoodTimer >= (state.GetAssets().IsDos() ? DOS_HOOD_SECONDS : HOOD_SECONDS)) CloseHoodView();
     }
-
-    AnimatedBitmap* waitressLeft = waitressAnim[1].get();
-    AnimatedBitmap* waitressRight = waitressAnim[0].get();
 
     Scene::DrawScene();
     if (!isSetup) {
         Init(debugMode);
         isSetup = true;
     }
+    AnimatedBitmap* waitressLeft = waitressAnim[1].get();
+    AnimatedBitmap* waitressRight = waitressAnim[0].get();
 
     if (initialDelay) {
         if (GameTicks() - fadeCompleteTime >= 2000) {
@@ -342,11 +504,11 @@ void Diner::DrawScene() {
         }
 
         if (maskedScreenBackgroundTexture) {
-            SDL_Rect screenMaskRect = {0, 68, 256, 41};
+            SDL_Rect screenMaskRect = Sr2DosWaitress() ? SDL_Rect{0, kSr2WaitressY, 320, 52} : SDL_Rect{0, 68, 256, 41};
             SDL_RenderCopy(renderer, maskedScreenBackgroundTexture.get(), NULL, &screenMaskRect);
         }
 
-        for (auto& g : guyAnim) if (g) g->Draw();
+        DrawGuy();
 
         for (auto& b : bubbles) {
             b->Draw();
@@ -365,11 +527,11 @@ void Diner::DrawScene() {
     }
 
     if (maskedScreenBackgroundTexture) {
-        SDL_Rect screenMaskRect = {0, 68, 256, 41};
+        SDL_Rect screenMaskRect = Sr2DosWaitress() ? SDL_Rect{0, kSr2WaitressY, 320, 52} : SDL_Rect{0, 68, 256, 41};
         SDL_RenderCopy(renderer, maskedScreenBackgroundTexture.get(), NULL, &screenMaskRect);
     }
 
-    for (auto& g : guyAnim) if (g) g->Draw();
+    DrawGuy();
 
     if (carBitmap != nullptr) {
         carBitmap->Move({carx, cary});
@@ -479,6 +641,20 @@ void Diner::StartAnimateCar(CarPtr, Driver*, CarAnimationType) {
     const BitmapOffset_t hoodOffsets = currentOpponent->car->GetModel().offsets;
     SetZoneRect("pop_hood", {idle.x + hoodOffsets.offsetXAirScoop - 24,
                              idle.y + hoodOffsets.offsetYAirScoop - 4, 64, 26});
+    if (SrLibDos()) {
+        // DOS: challenge on the roof box down to the garage strip, "See it" on the hood box right of it; the call box ends
+        // above the challenge.
+        const bool sr2 = SrLibDosSr2();
+        const CarClickBoxes_t boxes = state.carData.GetCarMetadata(currentOpponent->car->GetModel().index).clickBoxes;
+        const ClickBox_t& roof = boxes.clickBoxChoppedRoof;
+        const ClickBox_t& hood = boxes.clickBoxEngine;
+        const SDL_Rect challenge = {idle.x + roof.x, idle.y + roof.y, roof.width, (sr2 ? 160 : 157) - (idle.y + roof.y)};
+        const int hoodX = std::max(idle.x + hood.x, challenge.x + challenge.w);
+        SetZoneRect("challenge_opponent", challenge);
+        if (sr2) SetZoneRect("call", {296, 87, 25, std::min(33, challenge.y - 87)});
+        else SetZoneRect("call", {194, 73, 22, std::min(46, challenge.y - 73)});
+        SetZoneRect("pop_hood", {hoodX, idle.y + hood.y, idle.x + hood.x + hood.width - hoodX, hood.height});
+    }
 
     hoodPopped = false;
     exitingCar = false;
@@ -755,6 +931,7 @@ void Diner::OnSceneExit() {
     guyStep = -1;
     dinerRollTimer = 0.0f;
     if (guyAnim[0]) { ApplyWaitressFrame(); ApplyGuyFrame(); }
+    else ApplyWaitressFrame();
 
     CarScene::OnSceneExit();
 }
@@ -797,7 +974,7 @@ void Diner::ShowCallListDialog() {
     buttons[1].cancelChoice = true;
 
     std::vector<DialogTextConfig> texts = {
-        DialogTextConfig{SDL_Rect{87, 40, 146, 10}, "Looking for", {0x00, 0x00, 0x00, 0xFF}, true}
+        DialogTextConfig{SDL_Rect{87, 40, 146, 10}, "Looking for", {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
 
     std::vector<SDL_Rect> lines = {

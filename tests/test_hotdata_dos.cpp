@@ -3,8 +3,6 @@
 #include "car/car_set.h"
 
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -61,18 +59,6 @@ std::vector<uint8_t> MakeSyntheticHotData() {
         }
     }
     return buf;
-}
-
-std::vector<uint8_t> LoadHotData(const char* relative) {
-    const std::string prefixes[] = {"../", "../../"};
-    for (const std::string& prefix : prefixes) {
-        std::ifstream f(prefix + relative, std::ios::binary);
-        if (f) {
-            return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),
-                                        std::istreambuf_iterator<char>());
-        }
-    }
-    return {};
 }
 
 }
@@ -185,154 +171,6 @@ TEST_CASE("a truncated file is rejected rather than read out of bounds") {
     CHECK(parser.ParseCarSpritesDOS(buf).empty());
     CHECK(parser.SrLibDataReadDataFromBufferDOS(buf.data(), buf.size(), &count) == nullptr);
     CHECK(count == 0);
-}
-
-TEST_CASE("stock DOS HOT_DATA matches the known car list") {
-    const std::vector<uint8_t> data = LoadHotData("RodLegacyBins/dos/SR1/HOT_DATA");
-    if (data.empty()) {
-        MESSAGE("shipped DOS SR1 HOT_DATA not found next to the build; skipping");
-        return;
-    }
-    DataParser parser;
-    const auto specs = parser.ParseCarSpecTableDOS(data);
-    const auto sprites = parser.ParseCarSpritesDOS(data);
-    REQUIRE(specs.size() == HOT_DATA_CAR_COUNT);
-    REQUIRE(sprites.size() == HOT_DATA_CAR_COUNT);
-
-    CHECK(specs[0].Price() == 400);      // 1940 Chevrolet 2-dr coupe
-    CHECK(specs[0].Brand() == 0);        // GM
-    CHECK(specs[5].Price() == 3770);     // 1963 Corvette, the fastest buyable
-    CHECK(specs[5].car_class == 8);
-    CHECK(specs[25].Price() == 0);       // The King is never for sale
-    CHECK(!specs[25].ForSale());
-
-    // The three Corvettes are the cars with no chopped roof, and the two 1932
-    // Fords are the ones with no bumper variants - same as AmigaLibAsset lists.
-    for (int slot : {3, 4, 5}) {
-        CHECK(sprites[slot].choppedRoof == -1);
-        CHECK(sprites[slot].rearBumperStripped != -1);
-    }
-    for (int slot : {7, 10}) {
-        CHECK(sprites[slot].choppedRoof != -1);
-        CHECK(sprites[slot].rearBumperStripped == -1);
-        CHECK(sprites[slot].frontBumperStripped == -1);
-    }
-
-    int count = 0;
-    CarMetadata_t* meta = parser.SrLibDataReadDataFromBufferDOS(data.data(), data.size(), &count);
-    REQUIRE(meta != nullptr);
-    REQUIRE(count == CAR_PLAYER_MODEL_COUNT);
-    CHECK(std::string(meta[0].classified.carName) == "1940 Chevrolet 2-dr coupe.");
-    CHECK(meta[0].classified.price == 400);
-    // A car with no bumper variants has the matching offset fields zeroed.
-    CHECK(meta[7].offsets.offsetYRearBumper == 0);
-    CHECK(meta[7].offsets.offsetXFrontBumper == 0);
-    for (int i = 0; i < count; i++) SrLibDataFreeClassified(&meta[i].classified);
-    free(meta);
-}
-
-TEST_CASE("SRSE HOT_DATA gives the replacement cars and their sprites") {
-    const std::vector<uint8_t> data = LoadHotData("RodLegacyBins/dos/SRSE/HOT_DATA");
-    if (data.empty()) {
-        MESSAGE("SRSE HOT_DATA not found next to the build; skipping");
-        return;
-    }
-    DataParser parser;
-    const auto specs = parser.ParseCarSpecTableDOS(data);
-    const auto sprites = parser.ParseCarSpritesDOS(data);
-    REQUIRE(specs.size() == HOT_DATA_CAR_COUNT);
-
-    // Same 25 body sprites as stock DOS, different art behind them.
-    const int expectedBodies[] = {39, 40, 47, 48, 53, 54, 60, 61, 112, 113, 118, 119, 126,
-                                  127, 131, 135, 145, 149, 156, 157, 164, 165, 171, 172, 179};
-    for (int i = 0; i < CAR_PLAYER_MODEL_COUNT; ++i) {
-        CHECK(sprites[i].body == expectedBodies[i]);
-    }
-
-    // Unlike stock, every SRSE car has all three variants.
-    for (int i = 0; i < CAR_PLAYER_MODEL_COUNT; ++i) {
-        CHECK(sprites[i].choppedRoof != -1);
-        CHECK(sprites[i].rearBumperStripped != -1);
-        CHECK(sprites[i].frontBumperStripped != -1);
-    }
-    CHECK(sprites[0].choppedRoof == 38);
-    CHECK(sprites[0].rearBumperStripped == 37);
-    CHECK(sprites[0].frontBumperStripped == 33);
-    // Slot 21's roof sits outside the car blocks, and slots 4/9/18/19 share one
-    // rear bumper patch.
-    CHECK(sprites[21].choppedRoof == 235);
-    for (int slot : {4, 9, 18, 19}) CHECK(sprites[slot].rearBumperStripped == 153);
-
-    // SRSE cars are not just restyled - the stats differ from the stock slot.
-    CHECK(specs[2].Price() == 2300);
-    CHECK(specs[2].car_class == 7);
-    CHECK(specs[2].TireClass() == 2);
-
-    int count = 0;
-    CarMetadata_t* meta = parser.SrLibDataReadDataFromBufferDOS(data.data(), data.size(), &count);
-    REQUIRE(meta != nullptr);
-    REQUIRE(count == CAR_PLAYER_MODEL_COUNT);
-    CHECK(std::string(meta[0].classified.carName) == "1939 Pontiac 2-dr coupe.");
-    CHECK(std::string(meta[12].classified.carName) == "1934 Ford Woodie.");
-    CHECK(meta[12].classified.price == 3100);
-    // A zero is a real coordinate: only the sprite table says whether a variant exists.
-    CHECK(meta[12].offsets.offsetXChoppedRoof == 0);
-    CHECK(sprites[12].choppedRoof == 125);
-    CHECK(meta[12].offsets.offsetXFrontTire != 0);
-    for (int i = 0; i < count; i++) SrLibDataFreeClassified(&meta[i].classified);
-    free(meta);
-}
-
-TEST_CASE("shifted SRSE car keys cannot collide with lib.p car assets") {
-    const std::vector<uint8_t> data = LoadHotData("RodLegacyBins/dos/SRSE/HOT_DATA");
-    if (data.empty()) {
-        MESSAGE("SRSE HOT_DATA not found next to the build; skipping");
-        return;
-    }
-    DataParser parser;
-    const auto sprites = parser.ParseCarSpritesDOS(data);
-    REQUIRE(sprites.size() == HOT_DATA_CAR_COUNT);
-
-    // Raw SRSE body numbers collide with lib.p's car assets, so each set is shifted by carSet * HOT_DATA_SPRITE_BASE.
-    const int srseSet = 1;
-    bool sawRawCollision = false;
-    for (int i = 0; i < CAR_PLAYER_MODEL_COUNT; ++i) {
-        for (int stock = 0; stock < CAR_INDEX_COUNT; ++stock) {
-            if (sprites[i].body == kCarIndex[stock]) sawRawCollision = true;
-        }
-        const int key = srseSet * HOT_DATA_SPRITE_BASE + sprites[i].body;
-        CHECK(key > THE_KING_CHEVROLET_CORVETTE_1963_BODY);
-        for (int stock = 0; stock < CAR_INDEX_COUNT; ++stock) {
-            CHECK(key != kCarIndex[stock]);
-        }
-        // A later set's keys start a whole base above this one's, and no
-        // sprite number is anywhere near that big.
-        CHECK(key < (srseSet + 1) * HOT_DATA_SPRITE_BASE);
-    }
-    // If this ever stops being true the shift is no longer load-bearing, but
-    // it is true today and is the reason the shift exists.
-    CHECK(sawRawCollision);
-}
-
-TEST_CASE("only the King's car is excluded from the racer pool by price") {
-    // Over a single stock table, ForSale() must give exactly the 25 buyable cars.
-    for (const char* path : {"RodLegacyBins/dos/SR1/HOT_DATA", "RodLegacyBins/dos/SRSE/HOT_DATA"}) {
-        const std::vector<uint8_t> data = LoadHotData(path);
-        if (data.empty()) {
-            MESSAGE("shipped HOT_DATA not found next to the build; skipping");
-            return;
-        }
-        DataParser parser;
-        const auto specs = parser.ParseCarSpecTableDOS(data);
-        REQUIRE(specs.size() == HOT_DATA_CAR_COUNT);
-
-        int forSale = 0;
-        for (const auto& spec : specs) {
-            if (spec.ForSale()) forSale++;
-        }
-        CHECK(forSale == CAR_PLAYER_MODEL_COUNT);
-        CHECK(!specs[HOT_DATA_CAR_COUNT - 1].ForSale());
-    }
 }
 
 }

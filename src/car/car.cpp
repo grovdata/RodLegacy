@@ -1,4 +1,3 @@
-#include "core/log.h"
 #include "car/car.h"
 #include "parsers/libp.h"
 
@@ -106,6 +105,13 @@ void Car::AddTireWearRaw(int raw) {
     RecalculatePerformance();
 }
 
+void Car::CapWearRaw(int max) {
+    engine.wear = std::min(engine.wear, max);
+    gearbox.wear = std::min(gearbox.wear, max);
+    tires.wear = std::min(tires.wear, max);
+    RecalculatePerformance();
+}
+
 int Car::GetPartsValue() const {
     int total = tires.cost;
     if (gearboxFitted) total += gearbox.cost;
@@ -161,8 +167,6 @@ void Car::SetTires(CarWheelType type, int wear, int cost) {
         vendor = SrLibQueryGetCarVendor(model.index);
     }
     const AmigaLibAsset aid = TireAssetForType(type);
-
-    LOG_INFO("Setting tires for %d to %d", model.index, aid);
 
     this->tires = Part(wear, cost, vendor, aid, type);
     RecalculatePerformance();

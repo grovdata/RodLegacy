@@ -26,6 +26,7 @@
 
 // Paints the garage's paint can (10x12, 10x9 in SR2) in the given car colour.
 void DrawPaintCan(Bitmap& can, StandardCarColor color, bool sr2);
+inline int Sr2JackX() { return SrLibDosSr2() ? 0x90 : 138; }
 
 class Garage : public CarScene {
    private:
@@ -88,6 +89,7 @@ class Garage : public CarScene {
         EMPTY,
         SLIDING_IN,
         SCREWING_IN,
+        REJECTED,
     };
     TransInstallPhase transInstallPhase = TransInstallPhase::MOUNTED;
     // A wrong-make pick still animates in before bouncing out.
@@ -184,7 +186,8 @@ class Garage : public CarScene {
     void ApplyEngineWireVisual();
     void RefreshEngineBayGeometry();
     void ApplyEngineBaySlideFrame(EngineBaySlot slot, int y, const SDL_Rect& mount);
-    void StartEngineBaySlideIn(EngineBaySlot slot, AmigaLibAsset asset, const SDL_Rect& mount);
+    void StartEngineBaySlideIn(EngineBaySlot slot);
+    BayParts EngineBayParts();
     void StartEngineSlideIn(const EnginePart& newEngine);
     void StartManifoldSlideIn(const Part& newManifold);
     void StartCarbSlideIn(int carbIndex, const Part& newCarb);
@@ -274,6 +277,14 @@ class Garage : public CarScene {
     void OpenSr2EngineBay();
     void Sr2BayDeriveFromCar();
     void Sr2BayRebuild();
+    void Sr2DosBayRebuild();
+    int dosCanColor = -2;   // the colour the DOS paint-can overlay was built for
+    void DrawSr2DosTimingLight();
+    Uint32 sr2TuneStart = 0;
+    int sr2TuneSoundStep = -1;
+    bool sr2TuneMusicWasPaused = false;
+    void EndSr2TuneSound();
+    int Sr2BayScrewSlot(int screw) const;
     void Sr2BayZoneClicked(const std::string& id);
     void Sr2BayScrewClicked(int screw);
     void Sr2BayWireClicked();
@@ -310,6 +321,7 @@ class Garage : public CarScene {
     bool rebuildOptions_     = false;
     bool rebuildSound_       = false;
     bool rebuildVideo_       = false;
+    bool aspect43_ = false;
     StandardCarColor previewColor;
     StandardCarColor originalColor;
     std::unique_ptr<Bitmap> paintCanPreview;

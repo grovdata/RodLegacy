@@ -51,6 +51,8 @@ const char* SrLibCarDecalNames[16] = {
     "Hell", "Hawaii", "Banana Club", "Explosive"
 };
 
+const int SrLibDosSr1StickerPics[8] = {193, 192, 191, 190, 189, 188, 186, 187};
+
 // Indexed by SrLibFile.
 const char *SrLibArchiveNames[] = {
     "SR1AMIGA_DISK1.adf",
@@ -523,16 +525,30 @@ std::vector<uint8_t> BitmapParser::ReadImage(const std::vector<uint8_t>& data, B
     return UnpackData(RLE, entry, packedData);
 }
 
-std::pair<int, std::vector<DOSBitmapEntry_t>> BitmapParser::ReadEntriesDOS(const std::vector<uint8_t>& data) {
+std::pair<int, std::vector<DOSBitmapEntry_t>> BitmapParser::ReadEntriesDOS(const std::vector<uint8_t>& data, bool sr2) {
     std::vector<DOSBitmapEntry_t> result;
     VectorReader reader(data);
 
     uint16_t totalEntriesCount = reader.ReadUint16LE();
+    const uint32_t dataStart = 2 + (sr2 ? 28 : 30) * totalEntriesCount;
 
     for (int i = 0; i < totalEntriesCount; ++i) {
         DOSBitmapEntry_t newEntry = {};
+        newEntry.dataStart = dataStart;
+        newEntry.sr2 = sr2;
         newEntry.width = reader.ReadUint16LE();
         newEntry.height = reader.ReadUint16LE();
+        if (sr2) {
+            const uint8_t depth = reader.ReadUint8();
+            newEntry.sizeDecoded = static_cast<uint16_t>(newEntry.width * newEntry.height * depth / 8);
+            newEntry.type = reader.ReadUint8();
+            auto dictData = reader.ReadBytes(sizeof(newEntry.rleDictionary));
+            memcpy(newEntry.rleDictionary, dictData.data(), sizeof(newEntry.rleDictionary));
+            newEntry.offset = reader.ReadUint32LE();
+            newEntry.sizeEncoded = reader.ReadUint16LE();
+            result.push_back(newEntry);
+            continue;
+        }
         newEntry.sizeDecoded = reader.ReadUint16LE();
         newEntry.type = reader.ReadUint8();
         auto dictData = reader.ReadBytes(sizeof(newEntry.rleDictionary));
@@ -547,9 +563,8 @@ std::pair<int, std::vector<DOSBitmapEntry_t>> BitmapParser::ReadEntriesDOS(const
     return std::pair<int, std::vector<DOSBitmapEntry_t>>(totalEntriesCount, result);
 }
 
-std::vector<uint8_t> BitmapParser::GetPackedDataDOS(const std::vector<uint8_t>& data, const DOSBitmapEntry_t& entry, int totalEntriesCount) {
-    size_t headerSize = 2 + (sizeof(DOSBitmapEntry_t) * (size_t)totalEntriesCount);
-    size_t fileOffset = headerSize + (size_t)entry.offset;
+std::vector<uint8_t> BitmapParser::GetPackedDataDOS(const std::vector<uint8_t>& data, const DOSBitmapEntry_t& entry, int) {
+    size_t fileOffset = (size_t)entry.dataStart + (size_t)entry.offset;
 
     if (fileOffset > data.size() || (size_t)entry.sizeEncoded > data.size() - fileOffset) {
         throw std::runtime_error("Can't read DOS data because offset is larger than data size.");
@@ -607,6 +622,12 @@ std::vector<uint8_t> BitmapParser::UnpackDataDOS(const DOSBitmapEntry_t& sprite,
             continue;
         }
 
+        if ((b == 0 || b == 0xFF) && sprite.sr2 && p + 1 < (int)data.size() && data[p + 1] == 0) {
+            flat_bp.push_back(directory[b == 0 ? 0 : 1]);
+            pos++;
+            p += 2;
+            continue;
+        }
         if (b == 0 || b == 0xFF) {
             uint8_t c = data[p + 1] & 0xFF;
             for (int i = 0; i < c + 1; i++) {
@@ -634,7 +655,8 @@ std::vector<uint8_t> BitmapParser::ReadImageDOS(const std::vector<uint8_t>& data
     return UnpackDataDOS(entry, packedData);
 }
 
-Palette BitmapParser::GetDOSCarPalette(int spriteType, const std::vector<uint16_t>& carPalette) {
+Palette BitmapParser::GetDOSCarPalette(int spriteType, const std::vector<uint16_t>& carPalette, int darkEntry,
+                                       int lightEntry) {
     Palette palette = GetDOSPalette(spriteType);
     if (carPalette.size() < DOS_CAR_RAMP_LIGHT + 1) {
         return palette;
@@ -642,9 +664,293 @@ Palette BitmapParser::GetDOSCarPalette(int spriteType, const std::vector<uint16_
 
     // Entries 6 and 7 are the paint on every DOS car sprite, the same two registers the Amiga uses. The ramp's
     // steps 2 and 6 match the DOS blues for Navy.
-    palette[DOS_CAR_SHADE_DARK] = GetRGBFromRGB4(carPalette[DOS_CAR_RAMP_DARK]);
-    palette[DOS_CAR_SHADE_LIGHT] = GetRGBFromRGB4(carPalette[DOS_CAR_RAMP_LIGHT]);
+    palette[darkEntry] = GetRGBFromRGB4(carPalette[DOS_CAR_RAMP_DARK]);
+    palette[lightEntry] = GetRGBFromRGB4(carPalette[DOS_CAR_RAMP_LIGHT]);
     return palette;
+}
+
+int DosSr1PictureForAmiga(int amigaId) {
+    constexpr int L2 = HOT_DATA_SPRITE_BASE;
+    // Transmissions and engine bay parts follow the DOS catalogue grade.
+    static const std::map<int, int> kMap = {
+        {SPEECH_BUBBLE_ARROW_RIGHT, L2 + 72},
+        {SPEECH_BUBBLE_ARROW_LEFT, L2 + 73},
+        {SPEECH_BUBBLE_ARROW_LEFT_TWO_ROWS, L2 + 74},
+        {NEWSPAPER_MENU, L2 + 21},
+        {NEWSPAPER_DODGERS_MALIBU, L2 + 22},
+        {NEWSPAPER_YOUTH_KILLED, L2 + 23},
+        {NEWSPAPER_OSCAR_NOMINATION, L2 + 25},
+        {NEWSPAPER_GM_FORD_LAUGH_AT_JAPAN, L2 + 24},
+        {NEWSPAPER_NO_SOLDIERS_IN_VIETNAM, L2 + 26},
+        {RACING_CLOUDS, L2 + 5},
+        {RACING_MOUNTAINS, L2 + 267},
+        {RACING_REARVIEWMIRROR_FRAME, L2 + 9},
+        {RACING_HORIZON_REARVIEWMIRROR, L2 + 243},
+        {RACING_RED_LIGHTS, L2 + 13},
+        {RACING_RACING_SPEEDING_TICKET, L2 + 110},
+        {RACING_RACING_SPEEDING_TICKET_COP_HAND, L2 + 263},
+        {NEWSPAPER_EXIT, L2 + 27},
+        {CALENDAR_CURRENT_DATE_RECTANGLE, L2 + 220},
+        {DECALS, L2 + 200},
+        {ENGINE_TRANSMISSION_WINDOW, L2 + 70},
+        {ENGINE_TRANSMISSION1, L2 + 102},
+        {ENGINE_TRANSMISSION2, L2 + 100},
+        {ENGINE_TRANSMISSION3, L2 + 99},
+        {ENGINE_TRANSMISSION4, L2 + 101},
+        {ENGINE_V6, L2 + 76},
+        {ENGINE_V8, L2 + 77},
+        {ENGINE_V8_BIG, L2 + 78},
+        {ENGINE_CARB_2BARREL, L2 + 84},
+        {ENGINE_CARB_4BARREL, L2 + 85},
+        {ENGINE_CARB_4BARREL_RACING, L2 + 86},
+        {ENGINE_MANIFOLD1, L2 + 104},
+        {ENGINE_MANIFOLD2, L2 + 83},
+        {ENGINE_MANIFOLD3, L2 + 82},
+        {ENGINE_MANIFOLD4, L2 + 81},
+        {ENGINE_MANIFOLD5, L2 + 80},
+        {ENGINE_MANIFOLD6, L2 + 79},
+        {ENGINE_WINDOWFRAME, L2 + 69},
+        {ENGINE_TUNING_SCREEN, L2 + 71},
+        {ENGINE_BOLT, L2 + 89},
+        {ENGINE_WIRE_ATTACHED, L2 + 95},
+        {ENGINE_WIRE_DETACHED, L2 + 94},
+        {KING_STREET_RODDERS, DOS_LIB1_KING_STREET_RODDERS},
+        {GIRLFRIEND_ANIMATION, DOS_LIB1_GIRLFRIEND_ANIMATION},
+        {KISS_ANIMATION, DOS_LIB1_KISS_ANIMATION},
+        {WIN_SCREEN, DOS_LIB1_END_CREDITS},
+        {ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL, L2 + 15},
+        {ROSTER_SCREEN_BUTTON_LOAD, L2 + 18},
+        {ROSTER_SCREEN_BUTTON_SAVE, L2 + 19},
+        {ROSTER_SCREEN_BUTTON_FORGET_IT, L2 + 20},
+        {DINER_SCREEN, L2 + 93},
+        {CAR_GAS_CAP, L2 + 138},
+        {DMV_SCREEN, L2 + 16},
+        {CALENDAR_AUGUST_SEPTEMBER_SCREEN, L2 + 221},
+        {CALENDAR_JUNE_JULY_SCREEN, L2 + 219},
+        {DINER_WAITRESS_ANIM_LEFT, L2 + 141},
+        {DINER_WAITRESS_ANIM_RIGHT, L2 + 142},
+        {GUS_GAS_SCREEN, L2 + 90},
+        {GARAGE_SCREEN, L2 + 32},
+    };
+    auto it = kMap.find(amigaId);
+    if (it != kMap.end()) return it->second;
+    // Driver faces, slot by slot with HOT_DATA's drivers, skipping the sticker sheet and the King's car.
+    if (amigaId >= DRIVER_FIRST && amigaId < DRIVER_FIRST + 6) return L2 + 194 + (amigaId - DRIVER_FIRST);
+    if (amigaId >= DRIVER_FIRST + 6 && amigaId < DRIVER_KINGS_GIRLFRIEND) return L2 + 202 + (amigaId - DRIVER_FIRST - 6);
+    if (amigaId == DRIVER_THE_KING) return L2 + 244;
+    return -1;
+}
+
+int DosSr2PictureForAmiga(int amigaId) {
+    static const std::map<int, int> kMap = {
+        {SR2_RACING_RACING_SPEEDING_TICKET, 2009},
+        {SR2_RACING_RACING_SPEEDING_TICKET_COP_HAND, 2051},
+        {SR2_NEWSPAPER_FRONT, 1007},
+        {SR2_NEWSPAPER_EXIT, 1013},
+        {SR2_HEADLINE_SOVIETS_FIRST_STRIKE, 1187},
+        {SR2_HEADLINE_JUDY_GARLAND_DEAD, 1008},
+        {SR2_HEADLINE_NASA_MONKEY_IN_SPACE, 1009},
+        {SR2_HEADLINE_SPACE_MONKEY_DIES, 1011},
+        {SR2_HEADLINE_NIXON_VIETNAM, 1010},
+        {SR2_HEADLINE_DDT, 1012},
+        {SR2_HEADLINE_GREEN_BERET_SAIGON, 1189},
+        {SR2_HEADLINE_NIXON_VISITS, 1190},
+        {SR2_HEADLINE_KENNEDY_CAR_ACCIDENT, 1191},
+        {SR2_HEADLINE_WOODSTOCK, 1192},
+        {SR2_HEADLINE_PLANE_HIJACKED, 1193},
+        {SR2_HEADLINE_KHADAFY, 1194},
+        {SR2_GARAGE_SCREEN, 1018},
+        {SR2_DMV_SCREEN, 1002},
+        {SR2_GRUDGE_BANNER, 1207},
+        {SR2_GAS_STATION_SCREEN, 1072},
+        {SR2_DRIVE_IN_SCREEN, 1073},
+        {SR2_GUS_GAS_PUMP_FILLING, 1110},
+        {SR2_CAR_GAS_CAP, 1111},
+        {SR2_UNDER_CAR_CREEPER, 1198},
+        {SR2_UNDER_CAR_WINDOW, 1199},
+        // Under the car, by grade.
+        {SR2_UNDER_CAR_DIFFERENTIAL, 1200},
+        {SR2_UNDER_CAR_DIFFERENTIAL_2, 1201},
+        {SR2_UNDER_CAR_DIFFERENTIAL_3, 1202},
+        {SR2_UNDER_CAR_EXHAUST, 1203},
+        {SR2_UNDER_CAR_EXHAUST_2, 1204},
+        {SR2_UNDER_CAR_MUFFLER, 1205},
+        {SR2_UNDER_CAR_MUFFLER_2, 1206},
+        {SR2_RACING_CLOUDS, 2002},
+        {SR2_RACING_MOUNTAINS, 2055},
+        {SR2_MULHOLLAND_BACKGROUND, 2056},
+        {SR2_RACING_REARVIEWMIRROR_FRAME, 2005},
+        {SR2_RACING_HORIZON_REARVIEWMIRROR, 2063},
+        {SR2_MULHOLLAND_REARVIEW, 2037},
+        {SR2_RACING_CEILING, 2013},
+        {SR2_RACING_PILLAR_LOW_HOOD, 2003},
+        {SR2_RACING_PILLAR_TALL_HOOD, 2003},
+        {SR2_INTERIOR_0, 2011},
+        {SR2_INTERIOR_1, 2019},
+        {SR2_INTERIOR_2, 2012},
+        {SR2_INTERIOR_0_WHEEL_NEUTRAL, 2072},
+        {SR2_INTERIOR_0_WHEEL_LEFT, 2073},
+        {SR2_INTERIOR_0_WHEEL_RIGHT, 2074},
+        {SR2_INTERIOR_1_WHEEL_NEUTRAL, 2021},
+        {SR2_INTERIOR_1_WHEEL_LEFT, 2024},
+        {SR2_INTERIOR_1_WHEEL_RIGHT, 2023},
+        {SR2_INTERIOR_2_WHEEL_NEUTRAL, 2077},
+        {SR2_INTERIOR_2_WHEEL_LEFT, 2076},
+        {SR2_INTERIOR_2_WHEEL_RIGHT, 2075},
+        {SR2_INTERIOR_0_CLOCK, 2059},
+        {SR2_INTERIOR_1_CLOCK, 2025},
+        {SR2_INTERIOR_2_CLOCK, 2060},
+        {SR2_RACING_GEARBOX_KNOB_3SPEED, 2029},
+        {SR2_RACING_GEARBOX_KNOB_4SPEED, 2030},
+        {SR2_RACING_GEARBOX_KNOB_AUTOMATIC, 2031},
+        {SR2_FLAG_GIRL_TORSO, 2067},
+        {SR2_FLAG_GIRL_HAND, 2068},
+        {SR2_DRAG_TREE, 2069},
+        {SR2_FLAG_GIRL_BEHIND_1, 2000},
+    };
+    auto it = kMap.find(amigaId);
+    if (it != kMap.end()) return it->second;
+    // Driver faces by SR2_DATA person.
+    if (amigaId >= SR2_DRIVER_PHIL && amigaId < SR2_DRIVER_PHIL + 20) return 1161 + (amigaId - SR2_DRIVER_PHIL);
+    if (amigaId == SR2_DRIVER_PHIL + 20) return 1152;
+    if (amigaId == SR2_DRIVER_PHIL + 21) return 1182;
+    return -1;
+}
+
+int DosSr2PictureForSr1Screen(int amigaId) {
+    switch (amigaId) {
+        case ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL: return 1001;
+        case ROSTER_SCREEN_BUTTON_LOAD: return 1004;
+        case ROSTER_SCREEN_BUTTON_SAVE: return 1005;
+        case ROSTER_SCREEN_BUTTON_FORGET_IT: return 1006;
+        case KING_STREET_RODDERS: return 1209;
+        // The speech bubbles, SR1's 72..74 at the same sizes (message layouts DS:1E46).
+        case SPEECH_BUBBLE_ARROW_RIGHT: return 1057;
+        case SPEECH_BUBBLE_ARROW_LEFT: return 1058;
+        case SPEECH_BUBBLE_ARROW_LEFT_TWO_ROWS: return 1059;
+        // The calendar: month sheets and the X mark.
+        case CALENDAR_JUNE_JULY_SCREEN: return 1144;
+        case CALENDAR_AUGUST_SEPTEMBER_SCREEN: return 1146;
+        case CALENDAR_CURRENT_DATE_RECTANGLE: return 1145;
+        // The transmission screen and its transmissions by grade.
+        case ENGINE_TRANSMISSION_WINDOW: return 1055;
+        case ENGINE_TRANSMISSION3: return 1077;
+        case ENGINE_TRANSMISSION2: return 1078;
+        case ENGINE_TRANSMISSION4: return 1079;
+        case ENGINE_TRANSMISSION1: return 1080;
+        default: return -1;
+    }
+}
+
+Palette DosPaletteFromRegisters(const std::vector<uint8_t>& regs) {
+    static const SrLibColor kEga[16] = {
+        {0x00, 0x00, 0x00, 0xFF}, {0x00, 0x00, 0xAA, 0xFF}, {0x00, 0xAA, 0x00, 0xFF}, {0x00, 0xAA, 0xAA, 0xFF},
+        {0xAA, 0x00, 0x00, 0xFF}, {0xAA, 0x00, 0xAA, 0xFF}, {0xAA, 0x55, 0x00, 0xFF}, {0xAA, 0xAA, 0xAA, 0xFF},
+        {0x55, 0x55, 0x55, 0xFF}, {0x55, 0x55, 0xFF, 0xFF}, {0x55, 0xFF, 0x55, 0xFF}, {0x55, 0xFF, 0xFF, 0xFF},
+        {0xFF, 0x55, 0x55, 0xFF}, {0xFF, 0x55, 0xFF, 0xFF}, {0xFF, 0xFF, 0x55, 0xFF}, {0xFF, 0xFF, 0xFF, 0xFF}};
+    Palette palette;
+    for (size_t i = 0; i < 16; i++) palette.push_back(kEga[i < regs.size() ? regs[i] & 15 : 0]);
+    return palette;
+}
+
+std::vector<uint8_t> DosExeRead(const std::vector<uint8_t>& exe, uint16_t seg, uint16_t off, size_t n) {
+    if (exe.size() < 10) return {};
+    const size_t at = (exe[8] | (exe[9] << 8)) * 16u + seg * 16u + off;
+    if (at + n > exe.size()) return {};
+    return std::vector<uint8_t>(exe.begin() + at, exe.begin() + at + n);
+}
+
+// {u16 nsizes, near ShapeSize*} per type; ShapeSize {i16 nlines, u16 off, u16 seg}; lines {i8 dx, dy, w, colour}.
+std::vector<std::vector<std::vector<DosShapeLine>>> ParseDosSr2Shapes(const std::vector<uint8_t>& shp,
+                                                                     const std::vector<uint8_t>& directory) {
+    std::vector<std::vector<std::vector<DosShapeLine>>> sets;
+    for (size_t e = 0; e + 8 <= directory.size(); e += 8) {
+        const size_t off = directory[e] | (directory[e + 1] << 8) | (directory[e + 2] << 16) |
+                           (static_cast<size_t>(directory[e + 3]) << 24);
+        const size_t size = directory[e + 4] | (directory[e + 5] << 8);
+        std::vector<std::vector<DosShapeLine>> lods;
+        if (sets.size() >= 23 || off + size > shp.size() || size < 6) {
+            sets.push_back(lods);
+            continue;
+        }
+        const uint8_t* set = shp.data() + off;
+        const int n = set[0] | (set[1] << 8);
+        size_t span = 6 + 16 * static_cast<size_t>(n);
+        for (int l = 0; l < n && span <= size; l++) {
+            const uint8_t* rec = set + 6 + 16 * l;
+            std::vector<DosShapeLine> lines;
+            for (int k = 0; k < 6 && rec[2 * k + 1] != 0; k++) {
+                for (int c = 0; c < rec[2 * k + 1] && span + 3 <= size; c++, span += 3) {
+                    lines.push_back({static_cast<int8_t>(set[span]), static_cast<int8_t>(set[span + 1]),
+                                     static_cast<int8_t>(set[span + 2]), static_cast<int8_t>(rec[2 * k])});
+                }
+            }
+            lods.push_back(std::move(lines));
+        }
+        sets.push_back(std::move(lods));
+    }
+    return sets;
+}
+
+std::vector<std::vector<std::vector<std::vector<DosShapeLine>>>> ParseDosSr2ShapesB(
+    const std::vector<uint8_t>& shp, const std::vector<uint8_t>& directory) {
+    std::vector<std::vector<std::vector<std::vector<DosShapeLine>>>> sets;
+    for (size_t id = 23; id <= 25 && 8 * id + 8 <= directory.size(); id++) {
+        const uint8_t* e = directory.data() + 8 * id;
+        const size_t off = e[0] | (e[1] << 8) | (e[2] << 16) | (static_cast<size_t>(e[3]) << 24);
+        const size_t size = e[4] | (e[5] << 8);
+        std::vector<std::vector<std::vector<DosShapeLine>>> groups;
+        if (off + size <= shp.size() && size >= 8) {
+            const uint8_t* set = shp.data() + off;
+            const int ng = set[0] | (set[1] << 8);
+            const int per = set[2] | (set[3] << 8);
+            const size_t recs = 8 + 4 * static_cast<size_t>(ng);
+            size_t span = recs + 16 * static_cast<size_t>(ng * per);
+            for (int g = 0; g < ng && span <= size; g++) {
+                std::vector<std::vector<DosShapeLine>> variants;
+                for (int v = 0; v < per; v++) {
+                    const uint8_t* rec = set + recs + 16 * static_cast<size_t>(g * per + v);
+                    std::vector<DosShapeLine> lines;
+                    for (int k = 0; k < 6 && rec[2 * k + 1] != 0; k++) {
+                        for (int c = 0; c < rec[2 * k + 1] && span + 3 <= size; c++, span += 3) {
+                            lines.push_back({static_cast<int8_t>(set[span]), static_cast<int8_t>(set[span + 1]),
+                                             static_cast<int8_t>(set[span + 2]), static_cast<int8_t>(rec[2 * k])});
+                        }
+                    }
+                    variants.push_back(std::move(lines));
+                }
+                groups.push_back(std::move(variants));
+            }
+        }
+        sets.push_back(std::move(groups));
+    }
+    return sets;
+}
+
+std::vector<std::vector<std::vector<DosShapeLine>>> ParseDosShapes(const std::vector<uint8_t>& exe) {
+    auto u16 = [](const std::vector<uint8_t>& v, size_t at) { return static_cast<uint16_t>(v[at] | (v[at + 1] << 8)); };
+    const std::vector<uint8_t> sets = DosExeRead(exe, DOS_SR1_DGROUP, 0x6078, 40);
+    if (sets.size() < 40) return {};
+    std::vector<std::vector<std::vector<DosShapeLine>>> shapes(20);
+    for (int type = 0; type < 20; type++) {
+        const std::vector<uint8_t> set = DosExeRead(exe, DOS_SR1_DGROUP, u16(sets, 2 * type), 4);
+        if (set.size() < 4) continue;
+        const int nsizes = u16(set, 0);
+        const std::vector<uint8_t> sizes = DosExeRead(exe, DOS_SR1_DGROUP, u16(set, 2), 6 * nsizes);
+        if (sizes.size() < static_cast<size_t>(6 * nsizes)) continue;
+        for (int s = 0; s < nsizes; s++) {
+            const int nlines = static_cast<int16_t>(u16(sizes, 6 * s));
+            const std::vector<uint8_t> raw =
+                DosExeRead(exe, u16(sizes, 6 * s + 4), u16(sizes, 6 * s + 2), 4 * std::max(0, nlines));
+            std::vector<DosShapeLine> lines;
+            for (size_t i = 0; i + 3 < raw.size(); i += 4) {
+                lines.push_back({static_cast<int8_t>(raw[i]), static_cast<int8_t>(raw[i + 1]),
+                                 static_cast<int8_t>(raw[i + 2]), static_cast<int8_t>(raw[i + 3])});
+            }
+            shapes[type].push_back(std::move(lines));
+        }
+    }
+    return shapes;
 }
 
 Palette BitmapParser::GetDOSPalette(int spriteType) {
@@ -1787,8 +2093,22 @@ bool CarQuery::SrLibQueryCanStripBumpers(AmigaLibAsset carAsset) {
     }
 }
 
+static SrDosArt g_dosArt = SrDosArt::Off;
+void SrLibSetDosArt(SrDosArt art) { g_dosArt = art; }
+SrDosArt SrLibDosArt() { return g_dosArt; }
+
 // Bottom-aligned against the sprite height.
+
 int SrLibQueryGetCarRoofYOffset(SrLibGameScene scene, int spriteHeight, SrGame game) {
+    // DOS: the car's bottom row is fixed per scene.
+    if (g_dosArt == SrDosArt::Sr1 && game == SrGame::SR1) {
+        const int bottom = scene == SCENE_DINER ? 0xA3 : scene == SCENE_GAS_STATION ? 0xA9 : 0x98;
+        return bottom - spriteHeight + 1;
+    }
+    if (g_dosArt == SrDosArt::Sr2 && game == SrGame::SR2) {
+        const int bottom = scene == SCENE_DINER ? 0xA8 : scene == SCENE_GAS_STATION ? 0xB9 : 0x9E;
+        return bottom - spriteHeight + 1;
+    }
     // SR1 sinks the tires 7px behind the road edge that starts at y=155
     // FIXME:SR2's Y value here is guesswork
     if (scene == SCENE_DINER) return (game == SrGame::SR2 ? 172 : 162) - spriteHeight;
@@ -1796,7 +2116,9 @@ int SrLibQueryGetCarRoofYOffset(SrLibGameScene scene, int spriteHeight, SrGame g
     return 151 - spriteHeight; // SCENE_GARAGE (and default for any other scene)
 }
 
-int SrLibQueryGetCarIdleX(SrLibGameScene scene) {
+int SrLibQueryGetCarIdleX(SrLibGameScene scene, int spriteWidth) {
+    // DOS centres the car on an 8-pixel boundary.
+    if (g_dosArt != SrDosArt::Off) return ((320 - spriteWidth) / 2 + 4) & ~7;
     for (size_t i = 0; i < CAR_IDLE_X_COUNT; i++) {
         if (CAR_IDLE_X[i][0] == scene) {
             return CAR_IDLE_X[i][1];
@@ -2231,6 +2553,62 @@ std::vector<CarSpriteRefs> DataParser::ParseCarSpritesDOS(const std::vector<uint
         sprites.frontBumperStripped = DosSpriteRef(rec + 8);
         result.push_back(sprites);
     }
+    return result;
+}
+
+static constexpr size_t SR2_DOS_CARS_START = 0x18C;
+static constexpr size_t SR2_DOS_OVERLAYS_START = 0x344;
+static constexpr size_t SR2_DOS_LAYOUT_START = 0x420;
+static constexpr size_t SR2_DOS_HOTSPOTS_START = 0x528;
+
+std::vector<CarSpriteRefs> DataParser::ParseCarSpritesDOSSr2(const std::vector<uint8_t>& sr2Data) {
+    std::vector<CarSpriteRefs> result;
+    if (sr2Data.size() < SR2_DOS_HOTSPOTS_START + SR2_DATA_CARSPEC_ENTRY_COUNT * 20) return result;
+    for (int i = 0; i < SR2_DATA_CARSPEC_ENTRY_COUNT; ++i) {
+        const uint8_t* rec = sr2Data.data() + SR2_DOS_OVERLAYS_START + i * 10;
+        CarSpriteRefs sprites;
+        sprites.body = DosSpriteRef(sr2Data.data() + SR2_DOS_CARS_START + i * 20 + 16);
+        sprites.choppedRoof = DosSpriteRef(rec + 2);
+        sprites.airScoop = DosSpriteRef(rec + 4);
+        sprites.rearBumperStripped = DosSpriteRef(rec + 6);
+        sprites.frontBumperStripped = DosSpriteRef(rec + 8);
+        result.push_back(sprites);
+    }
+    return result;
+}
+
+CarMetadata_t* DataParser::ReadCarLayoutDOSSr2(const std::vector<uint8_t>& sr2Data, int* outCount) {
+    *outCount = 0;
+    if (sr2Data.size() < SR2_DOS_HOTSPOTS_START + SR2_DATA_CARSPEC_ENTRY_COUNT * 20) return NULL;
+    CarMetadata_t* result = (CarMetadata_t*)calloc(SR2_DATA_CARSPEC_ENTRY_COUNT, sizeof(CarMetadata_t));
+    if (!result) return NULL;
+    for (int i = 0; i < SR2_DATA_CARSPEC_ENTRY_COUNT; i++) {
+        const uint8_t* p = sr2Data.data() + SR2_DOS_LAYOUT_START + i * 12;
+        BitmapOffset_t& e = result[i].offsets;
+        e.offsetXRearTire = p[0];
+        e.offsetXFrontTire = p[1];
+        e.offsetXDriver = p[2];
+        e.offsetYDriver = p[3];
+        e.offsetXChoppedRoof = p[4];
+        e.offsetXAirScoop = p[5];
+        e.offsetYAirScoop = p[6];
+        e.offsetYRearBumper = p[7];
+        e.offsetXFrontBumper = p[8];
+        e.offsetYFrontBumper = p[9];
+        e.offsetXGasCap = p[10];
+        e.offsetYGasCap = p[11];
+        result[i].clickBoxes.clickBoxGasCap = {p[10], p[11], 12, 12};
+        const uint8_t* h = sr2Data.data() + SR2_DOS_HOTSPOTS_START + i * 20;
+        ClickBox_t* boxes[5] = {
+            &result[i].clickBoxes.clickBoxRearBumper,
+            &result[i].clickBoxes.clickBoxChoppedRoof,
+            &result[i].clickBoxes.clickBoxTransmission,
+            &result[i].clickBoxes.clickBoxEngine,
+            &result[i].clickBoxes.clickBoxFrontBumper,
+        };
+        for (int b = 0; b < 5; b++) *boxes[b] = {h[4 * b], h[4 * b + 1], h[4 * b + 2], h[4 * b + 3]};
+    }
+    *outCount = SR2_DATA_CARSPEC_ENTRY_COUNT;
     return result;
 }
 

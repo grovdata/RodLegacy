@@ -36,10 +36,10 @@
 State::State() : bankroll(5750) {
 }
 
-void State::Init(bool debugMode, const fs::path& gamePath, bool muteAudio, SrGame game) {
+void State::Init(bool debugMode, const fs::path& gamePath, bool muteAudio, SrGame game, bool dos) {
     this->debugMode = debugMode;
     try {
-        assets.Init(gamePath, muteAudio, game);
+        assets.Init(gamePath, muteAudio, game, dos);
         assets.ReadAssets();
         DataParser dataParser;
 
@@ -99,39 +99,7 @@ void State::Init(bool debugMode, const fs::path& gamePath, bool muteAudio, SrGam
         this->currentCar = ownedCars.at(0);
         LOG_INFO("Current car tires: %d", this->currentCar->GetTires().assetId);
 
-        garage = std::make_unique<Garage>();
-        diner = std::make_unique<Diner>();
-        gasStation = std::make_unique<GasStation>();
-        driving = std::make_unique<Driving>();
-        newspaper = std::make_unique<Newspaper>();
-        nameEntry = std::make_unique<NameEntry>();
-        saveLoad = std::make_unique<SaveLoadScene>();
-        gameOverMenu = std::make_unique<GameOverMenu>();
-        ending = std::make_unique<Ending>();
-        sr2Ending = std::make_unique<Sr2Ending>();
-        intro = std::make_unique<Intro>();
-        grudgeNight = std::make_unique<GrudgeNight>();
-#ifdef RODLEGACY_DEBUG_UI
-        carDebug = std::make_unique<CarDebug>();
-        sfxDebug = std::make_unique<SfxDebug>();
-#endif
-
-        garage->Init(debugMode);
-        diner->Init(debugMode);
-        gasStation->Init(debugMode);
-        newspaper->Init(debugMode);
-        driving->Init(debugMode);
-        nameEntry->Init(debugMode);
-        saveLoad->Init(debugMode);
-        gameOverMenu->Init(debugMode);
-        ending->Init(debugMode);
-        sr2Ending->Init(debugMode);
-        intro->Init(debugMode);
-        grudgeNight->Init(debugMode);
-#ifdef RODLEGACY_DEBUG_UI
-        carDebug->Init(debugMode);
-        sfxDebug->Init(debugMode);
-#endif
+        CreateScenes();
     } catch (const std::exception& e) {
         LOG_INFO("Failed to initialize game state: %s", e.what());
         throw;
@@ -139,6 +107,56 @@ void State::Init(bool debugMode, const fs::path& gamePath, bool muteAudio, SrGam
 }
 
 State::~State() = default;
+
+void State::CreateScenes() {
+    garage = std::make_unique<Garage>();
+    diner = std::make_unique<Diner>();
+    gasStation = std::make_unique<GasStation>();
+    driving = std::make_unique<Driving>();
+    newspaper = std::make_unique<Newspaper>();
+    nameEntry = std::make_unique<NameEntry>();
+    saveLoad = std::make_unique<SaveLoadScene>();
+    gameOverMenu = std::make_unique<GameOverMenu>();
+    ending = std::make_unique<Ending>();
+    sr2Ending = std::make_unique<Sr2Ending>();
+    intro = std::make_unique<Intro>();
+    grudgeNight = std::make_unique<GrudgeNight>();
+#ifdef RODLEGACY_DEBUG_UI
+    carDebug = std::make_unique<CarDebug>();
+    sfxDebug = std::make_unique<SfxDebug>();
+#endif
+
+    garage->Init(debugMode);
+    diner->Init(debugMode);
+    gasStation->Init(debugMode);
+    newspaper->Init(debugMode);
+    driving->Init(debugMode);
+    nameEntry->Init(debugMode);
+    saveLoad->Init(debugMode);
+    gameOverMenu->Init(debugMode);
+    ending->Init(debugMode);
+    sr2Ending->Init(debugMode);
+    intro->Init(debugMode);
+    grudgeNight->Init(debugMode);
+#ifdef RODLEGACY_DEBUG_UI
+    carDebug->Init(debugMode);
+    sfxDebug->Init(debugMode);
+#endif
+}
+
+// DOS adds 18.2 a second at 546 a game hour, always (10 of ours a second). The Amiga adds one every 6 PAL frames
+// in the loop that waits for input (SR1 0x22bc2a, SR2 0x22fa04), so not in a race or on a drive.
+void State::TickRealTime(uint64_t ms) {
+    const SrLibGameScene s = currentGameScene;
+    const bool onRoad = s == SCENE_DRIVING || s == SCENE_CRUISING;
+    const bool playing = onRoad || s == SCENE_GARAGE || s == SCENE_DINER || s == SCENE_GAS_STATION ||
+                         s == SCENE_NEWSPAPER || s == SCENE_GRUDGE_NIGHT;
+    const bool dos = assets.IsDos();
+    if (!playing || (onRoad && !dos)) return;
+    realTimeRemainder += ms * (dos ? 30 : 25);
+    elapsedTicks += static_cast<uint32_t>(realTimeRemainder / 3000);
+    realTimeRemainder %= 3000;
+}
 
 int State::GetBankroll() {
     return bankroll;
@@ -303,7 +321,13 @@ void State::RebuildCarSets() {
 
         if (ownFiles) {
             const byte_vector& data = assets.GetSrData(def.game);
-            added = carData.ReadCarSetAmiga(set, data, assets.GetImageEntries(def.game));
+            // In the Street Rod 2 DOS version Street Rod's cars read Street Rod's DOS files.
+            const bool sr1InSr2 = set == kAmigaCarSet && SrLibDosSr2() && assets.HasSr1DosCars();
+            const bool dosArt = (set == kAmigaCarSet && SrLibDosSr1()) || (isSr2 && SrLibDosSr2()) || sr1InSr2;
+            added = carData.ReadCarSetAmiga(set, data, assets.GetImageEntries(def.game),
+                                            !dosArt ? nullptr : sr1InSr2 ? &assets.GetSr1DosHotData() : &assets.GetDosHotData(),
+                                            !dosArt ? nullptr : sr1InSr2 ? &assets.GetSr1DosLib2Entries()
+                                                                         : &assets.GetDosLib2Entries());
             specs = isSr2 ? dataParser.ParseCarSpecTableSR2(data)
                           : dataParser.ParseCarSpecTable(data);
             sprites = dataParser.ParseCarSpritesAmiga(data, def.game);

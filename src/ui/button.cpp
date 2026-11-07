@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "ui/button.h"
+#include "dialogs/dos_ui.h"
 #include "ui/rectangle.h"
 #include "core/state.h"
 #include "gfx/bitmap.h"
@@ -47,8 +48,9 @@ void Button::CreateButtonSurface() {
     
     RectangleConfig rectConfig{};
     rectConfig.rect = config.bounds;
-    rectConfig.fillColor = config.fillColor;
-    rectConfig.borderColor = config.defaultChoice ? SDL_Color{255, 255, 255, 255} : config.borderColor;
+    rectConfig.fillColor = dosui::ButtonFill(config.fillColor);
+    rectConfig.borderColor = dosui::ButtonFrame(config.defaultChoice, config.fillColor,
+                                                config.defaultChoice ? ButtonDefaultChoiceColor : config.borderColor);
     rectConfig.inset = 1;
 
     background = std::make_unique<Rectangle>(rectConfig);

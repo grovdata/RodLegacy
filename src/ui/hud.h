@@ -37,4 +37,6 @@ class HUD: public IDrawable {
     void Refresh() { SetText(lastText.c_str()); }
     void SetTextOnly(const char *text);
     void AddText(int x, int y, const char *text);
+    SDL_Color GetFontColor() const { return {fontColor.r, fontColor.g, fontColor.b, 0xFF}; }
+    SDL_Color GetBackgroundColor() const { return {backgroundColor.r, backgroundColor.g, backgroundColor.b, 0xFF}; }
 };

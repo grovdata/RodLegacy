@@ -30,6 +30,14 @@ const UnderCarSlot kSlots[] = {
      GameText::NO_SPARE_EXHAUST},
 };
 
+// DOS Street Rod 2 places the parts at fixed positions.
+SDL_Rect Hotspot(const UnderCarSlot& s) {
+    if (!SrLibDosSr2()) return s.hotspot;
+    if (s.category == PartCategory::Differential) return {80, 63, 24, 19};
+    if (s.category == PartCategory::Muffler) return {168, 92, 24, 11};
+    return {200, 80, 72, 17};
+}
+
 Bitmap* Sr2Bitmap(int id) {
     return state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, id, SrGame::SR2});
 }
@@ -58,8 +66,9 @@ CarVendor_t CarMake(const Car& car) {
 
 DialogBitmap SpriteEntry(const Car& car, const UnderCarSlot& s) {
     Bitmap* b = Sr2Bitmap(SpriteFor(car, s.category));
-    const SDL_Rect natural = b ? b->GetPosition() : SDL_Rect{};
-    return {b, {s.hotspot.x, s.hotspot.y, natural.w, natural.h}, 1};
+    // DOS shows an empty slot as the backdrop.
+    const SDL_Rect natural = b && !(SrLibDosSr2() && SlotEmpty(car, s.category)) ? b->GetPosition() : SDL_Rect{};
+    return {b, {Hotspot(s).x, Hotspot(s).y, natural.w, natural.h}, 1};
 }
 }
 
@@ -77,12 +86,12 @@ void Garage::ShowUnderCarDialog() {
     cfg.contentAreas = {bounds};
     cfg.font = state.GetAssets().GetMainFont();
     cfg.buttons = {
-        {.bounds = kDoneRect, .text = "Done", .onClick = nullptr,
+        {.bounds = SrLibDosSr2() ? SDL_Rect{141, 135, 45, 17} : kDoneRect, .text = "Done", .onClick = nullptr,
          .defaultChoice = false, .index = 0, .invisible = true, .cancelChoice = true},
     };
     cfg.bitmaps["background"] = {window, bounds, 0};
     for (const UnderCarSlot& s : kSlots) {
-        cfg.zones.emplace_back(s.key, s.label, s.hotspot);
+        cfg.zones.emplace_back(s.key, s.label, Hotspot(s));
         cfg.bitmaps[s.key] = SpriteEntry(*car, s);
     }
     cfg.onZoneHover = [this](Zone& zone) { this->hud->SetText(zone.GetText().c_str()); };
@@ -269,7 +278,7 @@ void Garage::DrawSr2Fixtures(bool front) {
     if (!sr2Creeper) sr2Creeper = Sr2Bitmap(SR2_UNDER_CAR_CREEPER);
     if (!front) {
         if (jackAnim && tireChangePhase == TireChangePhase::IDLE) {
-            jackAnim->DrawWithRects({32, 0, 32, 29}, {138, 157, 32, 29});
+            jackAnim->DrawWithRects({32, 0, 32, 29}, {Sr2JackX(), 157, 32, 29});
         }
         if (sr2Creeper && creeperPhase == CreeperPhase::REST) {
             sr2Creeper->SetPosition(80, 172);
@@ -285,9 +294,9 @@ void Garage::DrawSr2Fixtures(bool front) {
         sr2Creeper->Draw();
         if (jackAnim) {
             if (tireChangePhase == TireChangePhase::IDLE) {
-                jackAnim->DrawWithRects({32, 0, 32, 29}, {138, 157, 32, 29});
+                jackAnim->DrawWithRects({32, 0, 32, 29}, {Sr2JackX(), 157, 32, 29});
             } else if (jackLastFrameRect.w > 0) {
-                jackAnim->DrawWithRects(jackLastFrameRect, {138, 157, jackLastFrameRect.w, jackLastFrameRect.h});
+                jackAnim->DrawWithRects(jackLastFrameRect, {Sr2JackX(), 157, jackLastFrameRect.w, jackLastFrameRect.h});
             }
         }
     }

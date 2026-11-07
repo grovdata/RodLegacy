@@ -1,4 +1,5 @@
 #include "parsers/carcolor.h"
+#include "parsers/libp.h"
 #include <SDL.h>
 
 uint16_t GetCarRaceColor(StandardCarColor col) {
@@ -25,7 +26,7 @@ uint16_t GetCarRaceColor(StandardCarColor col) {
     return kRaceColors[i];
 }
 
- std::vector<uint16_t> GetStandardCarColor(StandardCarColor col) {
+ static std::vector<uint16_t> AmigaRamp(StandardCarColor col) {
     switch (col) {
         case CarColorRed:
             return std::vector<uint16_t>(PAL_CAR_COLOR_RED);
@@ -59,4 +60,17 @@ uint16_t GetCarRaceColor(StandardCarColor col) {
             // Never empty: callers index the result directly, and save files carry a raw colour index.
             return std::vector<uint16_t>(PAL_CAR_COLOR_RED);
     }
+}
+
+// The DOS games paint a car with palette entries 6 and 7 = PAINT[colour] (SR1 DS:50C2, SR2 DS:4D1E), EGA colours,
+// which go in the ramp steps the DOS sprites read.
+std::vector<uint16_t> GetStandardCarColor(StandardCarColor col) {
+    std::vector<uint16_t> ramp = AmigaRamp(col);
+    static constexpr uint16_t kDosPaint[kDosPaintCount][2] = {
+        {0x0A00, 0x0F55}, {0x00AA, 0x05FF}, {0x00A0, 0x05F5}, {0x0A0A, 0x0F5F}, {0x000A, 0x055F}, {0x0AAA, 0x0FFF}};
+    if (g_dosPaints && col >= 0 && col < kDosPaintCount) {
+        ramp[DOS_CAR_RAMP_DARK] = kDosPaint[col][0];
+        ramp[DOS_CAR_RAMP_LIGHT] = kDosPaint[col][1];
+    }
+    return ramp;
 }

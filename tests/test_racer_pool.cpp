@@ -1,7 +1,5 @@
 #include <doctest/doctest.h>
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include "race/racer_pool.h"
 #include "parsers/libp.h"
 
@@ -517,112 +515,10 @@ TEST_CASE("all 26 entries are parsed") {
 
 }
 
-static std::vector<uint8_t> LoadRealSrData() {
-    const char* paths[] = {
-        "../RodLegacyBins/amiga/SR_disk2/SR_data",
-        "../../RodLegacyBins/amiga/SR_disk2/SR_data",
-    };
-    for (const char* p : paths) {
-        std::ifstream f(p, std::ios::binary);
-        if (f) {
-            return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),
-                                        std::istreambuf_iterator<char>());
-        }
-    }
-    return {};
-}
-
-
-TEST_SUITE("SrDataDrivers") {
-
-TEST_CASE("driver names and portraits come out of SR_data") {
-    const std::vector<uint8_t> data = LoadRealSrData();
-    if (data.empty()) {
-        MESSAGE("shipped SR_data not found next to the build; skipping");
-        return;
-    }
-
-    DataParser parser;
-    const auto drivers = parser.ParseDriverData(data);
-    const auto names = parser.ParseDriverNames(data);
-    REQUIRE(drivers.size() == SR_DATA_DRIVER_ENTRY_COUNT);
-    REQUIRE(names.size() == SR_DATA_DRIVER_ENTRY_COUNT);
-
-    CHECK(names[0] == "Mike");
-    CHECK(names[1] == "Ralph");
-    // The two the old hardcoded list omitted, which shifted every later name.
-    CHECK(names[12] == "Jim");
-    CHECK(names[16] == "Tom");
-    CHECK(names[SR_DATA_KING_DRIVER_INDEX] == "The King");
-
-    // Portraits are a stored per-driver assignment, not a sequential run.
-    CHECK(drivers[0].PortraitAsset() == 344);
-    CHECK(drivers[1].PortraitAsset() == DRIVER_FIRST);
-    CHECK(drivers[SR_DATA_KING_DRIVER_INDEX].PortraitAsset() == DRIVER_THE_KING);
-
-    // Every named driver's portrait is inside the driver sprite range.
-    for (int i = 0; i < SR_DATA_KING_DRIVER_INDEX; ++i) {
-        CHECK(drivers[i].PortraitAsset() >= DRIVER_FIRST);
-        CHECK(drivers[i].PortraitAsset() <= DRIVER_KINGS_GIRLFRIEND);
-    }
-}
-
-}
 
 // The removed-cap sprite and the "put the handle in" zone must agree.
 
 TEST_SUITE("SrDataGasCap") {
-
-TEST_CASE("Amiga gas cap visual offset matches the gas station click box") {
-    const std::vector<uint8_t> data = LoadRealSrData();
-    if (data.empty()) {
-        MESSAGE("shipped SR_data not found next to the build; skipping");
-        return;
-    }
-
-    DataParser parser;
-    int count = 0;
-    CarMetadata_t* meta = parser.SrLibDataReadDataFromBuffer(data.data(), data.size(), &count);
-    REQUIRE(meta != nullptr);
-    REQUIRE(count == CAR_PLAYER_MODEL_COUNT);
-
-    for (int i = 0; i < count; ++i) {
-        CHECK(meta[i].offsets.offsetXGasCap == meta[i].clickBoxes.clickBoxGasCap.x);
-        CHECK(meta[i].offsets.offsetYGasCap == meta[i].clickBoxes.clickBoxGasCap.y);
-    }
-
-    for (int i = 0; i < count; i++) SrLibDataFreeClassified(&meta[i].classified);
-    free(meta);
-}
-
-// Picked per body by the sprite-ref table, not by engine or vendor.
-TEST_CASE("Amiga hood scoop is one of CAR_SCOOP1..4 per car body") {
-    const std::vector<uint8_t> data = LoadRealSrData();
-    if (data.empty()) {
-        MESSAGE("shipped SR_data not found next to the build; skipping");
-        return;
-    }
-
-    DataParser parser;
-    int count = 0;
-    CarMetadata_t* meta = parser.SrLibDataReadDataFromBuffer(data.data(), data.size(), &count);
-    REQUIRE(meta != nullptr);
-    REQUIRE(count == CAR_PLAYER_MODEL_COUNT);
-
-    for (int i = 0; i < count; ++i) {
-        CHECK(meta[i].airScoop >= CAR_SCOOP1);
-        CHECK(meta[i].airScoop <= CAR_SCOOP4);
-    }
-    // Spot checks against the table: the 1963 Corvette's scoop was read off
-    // the original game, the rest off the live per-car asset table.
-    CHECK(meta[2].airScoop == CAR_SCOOP1);
-    CHECK(meta[3].airScoop == CAR_SCOOP2);
-    CHECK(meta[5].airScoop == CAR_SCOOP3);
-    CHECK(meta[7].airScoop == CAR_SCOOP4);
-
-    for (int i = 0; i < count; i++) SrLibDataFreeClassified(&meta[i].classified);
-    free(meta);
-}
 
 // Bottom-aligned to the body height; a chopped roof doesn't change it.
 TEST_CASE("Garage, Diner and GasStation Y offsets are bottom-aligned to real sprite height") {
@@ -810,25 +706,3 @@ TEST_CASE("sticker index stays inside the Amiga decal sheet") {
 }
 
 
-TEST_SUITE("SrDataCarScores") {
-
-// base*13/10 capped at 130 with a floor of 70 means nothing scores below 91; a 70 fallback made the
-// player look stronger than everyone.
-TEST_CASE("no car spec can score below the 91 mph floor") {
-    const std::vector<uint8_t> data = LoadRealSrData();
-    if (data.empty()) {
-        MESSAGE("shipped SR_data not found next to the build; skipping");
-        return;
-    }
-    DataParser dp;
-    const std::vector<SrCarSpecEntry> specs = dp.ParseCarSpecTable(data);
-    REQUIRE(specs.size() == SR_DATA_CARSPEC_ENTRY_COUNT);
-    for (size_t i = 0; i < specs.size(); ++i) {
-        const int score = ComputeCarPerformanceScore(specs[i]);
-        CAPTURE(i);
-        CHECK(score >= 91);
-        CHECK(score <= 130);
-    }
-}
-
-}

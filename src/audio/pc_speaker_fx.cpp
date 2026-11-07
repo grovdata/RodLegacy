@@ -194,6 +194,11 @@ uint16_t TuneDivisor(int setting) {
     return static_cast<uint16_t>(30000 + (std::abs(setting) << 10));
 }
 
+uint16_t Sr2TuneDivisor(int ignition, bool odd) {
+    const uint8_t hi = odd && ignition != 0 ? 0xF0 : static_cast<uint8_t>((-0x10 - ignition) * 4);
+    return static_cast<uint16_t>(hi << 8);
+}
+
 int AnimationTone(int d) {
     d = std::abs(d);
     return std::min((d >> 1) * d, 20000);

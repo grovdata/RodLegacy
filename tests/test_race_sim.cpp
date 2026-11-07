@@ -849,6 +849,32 @@ TEST_CASE("Cop spawns only on plain road races") {
     CHECK(roadSpawns < 79);
 }
 
+TEST_CASE("SR2 DOS cop: waits at 480 + rand(240), needs a 7-segment lead") {
+    srrace::TrackData track = MakeFlatTrack();
+    const CarSetup setup = CopTestSetup();
+    srrace::SetSr2Dos(true);
+    int armed = 0;
+    for (uint32_t seed = 1; seed < 80; ++seed) {
+        srrace::RaceSim road;
+        road.Init(&track, srrace::RaceKind::Road, setup, setup, seed);
+        if (road.CopState() != 1) continue;
+        ++armed;
+        CHECK(road.CopTriggerSegment() >= 480);
+        CHECK(road.CopTriggerSegment() < 720);
+    }
+    CHECK(armed > 0);
+
+    const uint32_t seed = SeedThatArmsCop(track, setup);
+    REQUIRE(seed != 0);
+    srrace::RaceSim six;
+    six.Init(&track, srrace::RaceKind::Road, setup, setup, seed);
+    six.SetCameraState(six.CopTriggerSegment() + 1, 0, 0, 2560, 0);
+    six.SetNpcDebugPose(six.CopTriggerSegment() + 1 - 6, 2200);
+    six.Tick(0);
+    CHECK(six.CopState() == 0);
+    srrace::SetSr2Dos(false);
+}
+
 TEST_CASE("Cop is cancelled unless the player is 5+ segments ahead") {
     srrace::TrackData track = MakeFlatTrack();
     const CarSetup setup = CopTestSetup();
@@ -2641,4 +2667,21 @@ TEST_CASE("Street Rod 2's roof mirror projects without rounding and with a falli
     CHECK(srrace::ProjectMirrorYSr2(8, 2000, 0, 1880) == 51);
     CHECK(srrace::ProjectMirrorYSr2(16, 2000, 1, 1900) == 43);
     CHECK(srrace::ProjectMirrorYSr2(16, 1900, -1, 1900) == 35);
+}
+
+TEST_CASE("DOS Street Rod 2 ignition: car_perf's timing term, 0 best, 2640 worst") {
+    const int expected[9] = {2640, 2200, 1760, 880, 440, 0, 440, 880, 1760};
+    for (int t = -5; t <= 3; t++) CHECK(srrace::Sr2DosIgnitionCost(t) == expected[t + 5]);
+    CHECK(srrace::Sr2DosIgnitionCost(-9) == 2640);
+}
+
+TEST_CASE("DOS ignition and the Amiga tune byte are one value: notch = ignition + 7") {
+    for (int t = -5; t <= 3; t++) CHECK(srrace::Sr2DosIgnitionFromTune(srrace::Sr2TuneFromDosIgnition(t)) == t);
+    // The Amiga's perfect notch (tune -16..-1) is DOS's perfect timing.
+    CHECK(srrace::Sr2DosIgnitionFromTune(-16) == 0);
+    CHECK(srrace::Sr2DosIgnitionFromTune(-1) == 0);
+    CHECK(srrace::Sr2DosIgnitionFromTune(0) == 1);
+    // Notches past DOS's range stop at its ends.
+    CHECK(srrace::Sr2DosIgnitionFromTune(-128) == -5);
+    CHECK(srrace::Sr2DosIgnitionFromTune(127) == 3);
 }

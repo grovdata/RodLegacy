@@ -46,6 +46,7 @@ struct DialogConfig {
     SDL_Rect bounds;
     SDL_Color backgroundColor = {0x60, 0x60, 0x60, 0xFF};
     SDL_Color borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
+    int dosScheme = -1;   // dosui::Scheme of the DOS screen this dialog stands for
     std::vector<ButtonConfig> buttons;
     std::vector<Button*> buttonPtrs;
     std::vector<DialogTextConfig> texts;
@@ -68,6 +69,7 @@ protected:
     std::vector<Button*> buttons;
     std::vector<Rectangle*> contentAreas;
     DialogConfig config;
+    int DosScheme() const;
     bool isVisible = false;
     // Set by subclasses that draw into mainBitmap themselves, so Draw() blits it even without config content.
     bool mainBitmapHasContent = false;

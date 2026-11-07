@@ -80,4 +80,47 @@ inline constexpr int kGuyRowH[2] = {60, 64};
 
 inline constexpr int kWaitressY = 68;
 
+// DOS Street Rod 2's car-hop: in on a 6-column sheet, out on a 10-column one, 32x52 cells. 77 steps of 5 ticks at
+// 72.8 Hz; 1-based frames; runs {steps, dx}.
+inline constexpr int kSr2WaitressSteps = 77;
+inline constexpr uint8_t kSr2WaitressFrames[2][77] = {
+    {6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1,
+     6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1, 6, 5, 4, 3, 2, 1,
+     7, 8, 9, 10, 11},
+    {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7,
+     8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7, 8, 9, 10, 4, 5, 6, 7,
+     8, 9, 10, 4, 5, 6, 7},
+};
+inline constexpr WaitressRun kSr2WaitressRuns[2][3] = {
+    {{71, -3}, {3, -2}, {3, 0}},
+    {{4, 0}, {3, 2}, {70, 3}},
+};
+inline constexpr int kSr2WaitressStartX[2] = {0x140, 0x68};
+inline constexpr int kSr2WaitressY = 0x52;
+inline constexpr int kSr2WaitressColumns[2] = {6, 10};
+inline constexpr float kSr2WaitressStepMs = 5 * 1000.0f / 72.8f;
+
+inline constexpr int Sr2WaitressX(int dir, int step) {
+    int x = kSr2WaitressStartX[dir];
+    for (const WaitressRun& run : kSr2WaitressRuns[dir]) {
+        const int n = step < run.count ? step : run.count;
+        x += n * run.dx;
+        step -= n;
+        if (step <= 0) break;
+    }
+    return x;
+}
+
+// DOS: the juke-box dancer, 7x2 cells of 40x50. {cell, PIT ticks at 72.8 Hz} per step.
+inline constexpr uint8_t kDosGuySteps[31][2] = {
+    {8, 15}, {9, 15}, {10, 22}, {11, 15}, {12, 37}, {11, 15}, {12, 45}, {11, 15}, {10, 15}, {9, 15}, {8, 15}, {3, 90}, {2, 15}, {0, 15}, {1, 30}, {0, 15}, {2, 7}, {3, 75}, {5, 15}, {6, 30}, {13, 15}, {6, 15}, {5, 15}, {3, 90}, {2, 15}, {0, 15}, {1, 30}, {0, 15}, {2, 7}, {4, 15}, {7, 15}
+};
+inline constexpr int kDosGuyRestCell = 7;
+inline constexpr int kDosGuySheet = 225;
+inline constexpr int kDosGuyX = 184;
+inline constexpr int kDosGuyY = 73;
+inline constexpr int kDosGuyCellW = 40;
+inline constexpr int kDosGuyCellH = 50;
+inline constexpr float kDosTickMs = 1000.0f / 72.8f;
+
 }

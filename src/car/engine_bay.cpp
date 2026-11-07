@@ -8,50 +8,19 @@
 const int buttonWidth = 39;
 const int buttonHeight = 9;
 
-// Engine art is inferred by tier: only 3 bodies exist for 9 engines, and no part art is vendor-specific.
-AmigaLibAsset EngineBodyAsset(CarEngine_t type) {
-    switch (type) {
-        case CarEngineGM_V6:
-        case CarEngineFord_V6:
-        case CarEngineChrysler_V6:
-            return ENGINE_V6;
-        case CarEngineGM_V8_282:
-        case CarEngineFord_V8_292:
-        case CarEngineChrysler_V8_285:
-            return ENGINE_V8;
-        case CarEngineGM_V8_327:
-        case CarEngineFord_V8_351:
-        case CarEngineChrysler_V8_340:
-            return ENGINE_V8_BIG;
-    }
-    return ENGINE_V8;
+BayParts BayPartsOf(const Car& car) {
+    BayParts p;
+    p.engine = car.GetEngineType();
+    p.manifold = car.GetManifoldType();
+    for (int i = 0; i < kMaxCarburetors; i++) p.carbs[i] = car.GetCarburetor(i).partType.carburetorType;
+    return p;
 }
 
-// Asset ids are lib.p index + 1 in the part table, and its class order has triple 2-barrel at 2, dual quad at 3.
-// MANIFOLD5 is the narrow 2-barrel body, substituted for MANIFOLD4 on a V6.
-AmigaLibAsset ManifoldBodyAsset(ManifoldType type, CarEngine_t engine) {
-    switch (type) {
-        case MANIFOLD_2BARREL:
-            return ManifoldBodyIsNarrow(type, engine) ? ENGINE_MANIFOLD5 : ENGINE_MANIFOLD4;
-        case MANIFOLD_4BARREL: return ENGINE_MANIFOLD3;
-        case MANIFOLD_DUAL_QUAD: return ENGINE_MANIFOLD2;
-        case MANIFOLD_TRIPLE_2BARREL: return ENGINE_MANIFOLD6;
-        case MANIFOLD_RACING:
-        case MANIFOLD_TUNNEL_RAM:
-        case MANIFOLD_DUAL_TUNNEL_RAM:
-        case MANIFOLD_FUEL_INJECTION:
-        case MANIFOLD_SUPERCHARGER: return ENGINE_MANIFOLD1;   // SR2's extra manifolds: placeholder art
-    }
-    return ENGINE_MANIFOLD4;
-}
-
-AmigaLibAsset CarbBodyAsset(CarburetorType type) {
-    switch (type) {
-        case CARB_2BARREL: return ENGINE_CARB_2BARREL;
-        case CARB_4BARREL: return ENGINE_CARB_4BARREL;
-        case CARB_4BARREL_RACING: return ENGINE_CARB_4BARREL_RACING;
-    }
-    return ENGINE_CARB_2BARREL;
+static BayLayout LayoutFor(AssetManager& assets, const BayParts& parts) {
+    return ComputeBayLayout(parts, [&assets](AmigaLibAsset a) {
+        Bitmap* bmp = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, a});
+        return bmp ? bmp->GetNaturalSize() : SDL_Rect{0, 0, 0, 0};
+    });
 }
 
 namespace {
@@ -65,8 +34,8 @@ SDL_Rect SidebarRect(Bitmap* sidebar) {
 }
 
 EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback, ZoneHoverCallback zoneHoverCallback,
-                      ZoneClickCallback zoneClickCallback)
-    : state(&state), currentState(ENGINE_BAY_OVERVIEW) {
+                      ZoneClickCallback zoneClickCallback, std::function<BayParts()> partsSource)
+    : state(&state), currentState(ENGINE_BAY_OVERVIEW), partsSource(std::move(partsSource)) {
 
     this->tuneLevel = tuneLevel;
     this->engineSpeed = tuneLevel;
@@ -84,6 +53,19 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     SDL_Rect engineBackdropRect = {34,31,168,152};
     SDL_Rect retardRect = {98, 9, 10, 11};
     SDL_Rect advanceRect = {143, 9, 10, 11};
+
+    const bool dos = SrLibDosSr1();
+    if (dos) {
+        // DOS: the bay picture with its tool bar under it.
+        engineBayRect = {0x60, 9, 200, 175};
+        engineBayFillRect = engineBayRect;
+        tuneRect = {111, 158, 40, 12};
+        partsRect = {176, 158, 40, 12};
+        doneRect = {242, 158, 40, 12};
+        retardRect = {202, 58, 14, 20};
+        advanceRect = {202, 89, 14, 20};
+        doneRectTune = {177, 158, 40, 12};
+    }
     SDL_Rect tuningGadgetRect = {98, 9, 56, 11};
     // From the original's blit records; by-eye values did not line up.
     SDL_Rect beltAnimationRect = {65, 37, 86, 53};
@@ -103,24 +85,21 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     Zone doneTuneZone("done_tune", "Done", partsRect);
 
     auto& assets = state.GetAssets();
+    // With no car yet, placeholder parts until RefreshPartsForCurrentCar.
     Car* currentCar = state.GetCurrentCar();
-    CarEngine_t engineType = currentCar->GetEngineType();
-    ManifoldType manifoldType = currentCar->GetManifoldType();
-    CarburetorType carbType = currentCar->GetCarburator().partType.carburetorType;
+    const BayLayout lay = Layout();
+    auto art = [&assets](const BayArt& a) {
+        return assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, a.asset});
+    };
+    Bitmap* engineBmp = art(lay.parts[0]);
+    Bitmap* manifoldBmp = art(lay.parts[1]);
+    Bitmap* wireBmp = art(lay.wire[0]);
 
-    Bitmap* engineBmp = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, EngineBodyAsset(engineType)});
-    Bitmap* manifoldBmp = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ManifoldBodyAsset(manifoldType, engineType)});
-    Bitmap* carbBmp = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, CarbBodyAsset(carbType)});
-    Bitmap* wireBmp = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WIRE_ATTACHED});
-
-    SDL_Rect engineBodyRect = EngineBodyRect(engineBmp->GetNaturalSize(), engineType);
-    SDL_Rect manifoldBodyRect = ManifoldBodyRect(manifoldBmp->GetNaturalSize(), manifoldType);
-    SDL_Rect wireRect = EngineWireRect(wireBmp->GetNaturalSize(), engineType);
-
-    SDL_Point screwAnchor[kEngineBayScrewCount];
-    for (int i = 0; i < kEngineBayScrewCount; i++) {
-        screwAnchor[i] = EngineBayScrewAnchor(i, engineType, manifoldType, carbType);
-    }
+    SDL_Rect engineBodyRect = lay.parts[0].rect;
+    SDL_Rect manifoldBodyRect = lay.parts[1].rect;
+    SDL_Rect wireRect = lay.wire[0].rect;
+    const SDL_Point* screwAnchor = lay.screws;
+    const int carbMounts = currentCar ? currentCar->GetCarburetorSlots() : 1;
 
     // Click to open the picker once a slot is unscrewed; also the only way back in after "Forget it".
     Zone enginePartZone("part_0", "Engine", engineBodyRect);
@@ -137,16 +116,16 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     engineDialogZones.push_back(wireZone);
     // RefreshPartsForCurrentCar disables the mounts this manifold lacks.
     for (int i = 0; i < kMaxCarburetors; i++) {
-        engineDialogZones.emplace_back("part_" + std::to_string(2 + i), "Carburetor",
-                                       CarbBodyRect(carbBmp->GetNaturalSize(), manifoldType, engineType, i),
-                                       i < CarburetorsPerManifold(manifoldType));
+        engineDialogZones.emplace_back("part_" + std::to_string(2 + i), "Carburetor", lay.parts[2 + i].rect,
+                                       i < carbMounts);
     }
     engineDialogZones.push_back(manifoldPartZone);
     engineDialogZones.push_back(enginePartZone);
     std::vector<Zone> tuneDialogZones = {retardZone, advanceZone, doneTuneZone};
 
-    Bitmap* buttonBitmap = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WINDOWBUTTONS});
-    Bitmap* buttonBitmapDone = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WINDOWBUTTONS_DONE});
+    // DOS has its tool bar in LIB2 222.
+    Bitmap* buttonBitmap = dos ? nullptr : state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WINDOWBUTTONS});
+    Bitmap* buttonBitmapDone = dos ? nullptr : state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WINDOWBUTTONS_DONE});
     
     std::vector<ButtonConfig> overviewButtons = {
         {
@@ -280,9 +259,15 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     overviewConfig.bounds = engineBayRect;
     overviewConfig.backgroundColor = {0, 0, 0, 255};
     overviewConfig.borderColor = {0, 0, 0, 0};
-    overviewConfig.buttons = overviewButtons;
     overviewConfig.zones = engineDialogZones;
-    overviewConfig.contentAreas = std::vector<SDL_Rect>{engineBayFillRect, sidebarRect, gapRect};
+    if (dos) {
+        // The pictures carry the labels.
+        for (auto& b : overviewButtons) b.bitmapConfig = {};
+        for (auto& b : tuningButtons) b.bitmapConfig = {};
+    }
+    overviewConfig.buttons = overviewButtons;
+    overviewConfig.contentAreas = dos ? std::vector<SDL_Rect>{engineBayFillRect}
+                                      : std::vector<SDL_Rect>{engineBayFillRect, sidebarRect, gapRect};
     overviewConfig.font = state.GetAssets().GetMainFont();
     overviewConfig.onButtonPressed = buttonCallbackWrapper;
     overviewConfig.onZoneHover = zoneHoverWrapper;
@@ -296,15 +281,16 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     overviewConfig.bitmaps["button_sidebar"] = {
         buttonBitmap, SidebarRect(buttonBitmap), 1
     };
+    if (dos) {
+        overviewConfig.bitmaps["background"] = {assets.GetDosLib2Sprite(69), EngineBayBounds(), 0};
+        overviewConfig.bitmaps["button_sidebar"] = {assets.GetDosLib2Sprite(222), {0x60, 0x94, 200, 36}, 1};
+    }
     overviewConfig.bitmaps["engine_body"] = {engineBmp, engineBodyRect, 2};
     overviewConfig.bitmaps["manifold_body"] = {manifoldBmp, manifoldBodyRect, 2};
     for (int i = 0; i < kMaxCarburetors; i++) {
-        carbBitmap[i] = std::make_unique<Bitmap>(*carbBmp);
-        carbBitmap[i]->SetVisible(currentCar->HasCarburetor(i));
-        overviewConfig.bitmaps["carb_body_" + std::to_string(i)] = {
-            carbBitmap[i].get(),
-            CarbBodyRect(carbBmp->GetNaturalSize(), manifoldType, engineType, i), 4
-        };
+        carbBitmap[i] = std::make_unique<Bitmap>(*art(lay.parts[2 + i]));
+        carbBitmap[i]->SetVisible(currentCar && currentCar->HasCarburetor(i));
+        overviewConfig.bitmaps["carb_body_" + std::to_string(i)] = {carbBitmap[i].get(), lay.parts[2 + i].rect, 4};
     }
     // Toggled between ENGINE_WIRE_ATTACHED/ENGINE_WIRE_DETACHED.
     overviewConfig.bitmaps["engine_wire"] = {wireBmp, wireRect, 3};
@@ -313,10 +299,11 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     Bitmap* boltSrc = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_BOLT});
     for (int i = 0; i < kEngineBayScrewCount; i++) {
         screwBitmap[i] = std::make_unique<Bitmap>(*boltSrc);
-        screwBitmap[i]->SetVisible(i < 3 || currentCar->HasCarburetor(i - 3));
+        screwBitmap[i]->SetVisible(i < 3 || (currentCar && currentCar->HasCarburetor(EngineBayScrewCarb(i)) &&
+                                             EngineBayScrewExists(i)));
         SDL_Rect natural = screwBitmap[i]->GetNaturalSize();
         screwNaturalSize[i] = {natural.w, natural.h};
-        SDL_Rect frameCrop = {0, 0, natural.w, natural.h / 3};  // state 0 = seated
+        SDL_Rect frameCrop = {0, 0, natural.w, SrLibDosSr1() ? natural.h : natural.h / 3};  // state 0 = seated
         overviewConfig.bitmaps["screw_" + std::to_string(i)] = {
             screwBitmap[i].get(),
             {screwAnchor[i].x, screwAnchor[i].y - frameCrop.h, frameCrop.w, frameCrop.h},
@@ -333,6 +320,21 @@ EngineBay::EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback,
     tuningConfig.onButtonPressed = tuningButtonCallbackWrapper;
     
     tuningConfig.bitmaps.clear();
+    if (dos) {
+        // The timing light strobes; its mark is a cell of the same picture.
+        tuningConfig.bitmaps["background"] = {assets.GetDosLib2Sprite(71), {0x60, 9, 200, 175}, 0};
+        Bitmap* light = assets.GetDosLib2Sprite(75);
+        AnimatedBitmap* strobe = new AnimatedBitmap(light, {160, 52, 16, 94});
+        strobe->SetAnimationFrames({{0, 0, 16, 94}, {16, 0, 16, 94}, {32, 0, 16, 94}});
+        strobe->SetSpeed(4 / 72.8f);
+        strobe->Play();
+        tuningConfig.bitmaps["dos_strobe"] = {strobe, {160, 52, 16, 94}, 5};
+        tuningConfig.bitmaps["tune_knob"] = {light, {176, 75, 8, 11}, 6, {48, 0, 8, 11}};
+        tuneDialog = new Dialog(tuningConfig);
+        InitPartsDialog();
+        SetKnobPosition(tuneLevel);
+        return;
+    }
     tuningConfig.bitmaps["background"] = {
         state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, ENGINE_WINDOWFRAME}),
         engineBayRect, 0
@@ -511,8 +513,9 @@ void EngineBay::OnDialogShown() {
     for (int slot = 2; slot < kEngineBayPartSlots; slot++) {
         if (IsPartSlotUsed(slot)) continue;
         SetPartVisible(slot, false);
-        int screw = GetFirstScrew(slot);
-        if (screwBitmap[screw]) screwBitmap[screw]->SetVisible(false);
+        for (int screw = EngineBayFirstScrew(slot); screw < kEngineBayScrewCount; screw += 3) {
+            if (screwBitmap[screw]) screwBitmap[screw]->SetVisible(false);
+        }
     }
 }
 
@@ -523,17 +526,7 @@ std::string EngineBay::GetPartBitmapId(int partSlot) {
 }
 
 SDL_Rect EngineBay::GetPartRect(int partSlot) {
-    Car* car = state->GetCurrentCar();
-    if (!car || !engineDialog) return {0, 0, 0, 0};
-    DialogBitmap* db = engineDialog->GetBitmap(GetPartBitmapId(partSlot));
-    if (!db || !db->bitmap) return {0, 0, 0, 0};
-    SDL_Rect asset = db->bitmap->GetNaturalSize();
-    switch (partSlot) {
-        case 0: return EngineBodyRect(asset, car->GetEngineType());
-        case 1: return ManifoldBodyRect(asset, car->GetManifoldType());
-        default:
-            return CarbBodyRect(asset, car->GetManifoldType(), car->GetEngineType(), partSlot - 2);
-    }
+    return Layout().parts[partSlot].rect;
 }
 
 void EngineBay::SetPartVisible(int partSlot, bool visible) {
@@ -557,40 +550,28 @@ void EngineBay::SetPartAsset(int partSlot, AmigaLibAsset asset) {
 }
 
 SDL_Point EngineBay::GetScrewAnchor(int screwIndex) {
+    return Layout().screws[screwIndex];
+}
+
+BayParts EngineBay::Parts() {
+    if (partsSource) return partsSource();
     Car* car = state->GetCurrentCar();
-    if (!car) return {0, 0};
-    CarburetorType carb = car->GetCarburator().partType.carburetorType;
-    if (const int mount = screwIndex - 3; mount >= 0 && mount < kMaxCarburetors) {
-        carb = car->HasCarburetor(mount) ? car->GetCarburetor(mount).partType.carburetorType : pendingCarb[mount];
-    }
-    return EngineBayScrewAnchor(screwIndex, hasPendingEngine ? pendingEngine : car->GetEngineType(),
-                                car->GetManifoldType(), carb);
+    return car ? BayPartsOf(*car) : BayParts{};
 }
 
-void EngineBay::SetPendingEngine(CarEngine_t type) {
-    pendingEngine = type;
-    hasPendingEngine = true;
+BayLayout EngineBay::Layout() {
+    return LayoutFor(state->GetAssets(), Parts());
+}
+
+void EngineBay::UpdateZones() {
     if (!engineDialog) return;
-    if (DialogBitmap* db = engineDialog->GetBitmap("engine_wire"); db && db->bitmap) {
-        db->rect = EngineWireRect(db->bitmap->GetNaturalSize(), type);
-        if (Zone* z = engineDialog->GetZone("wire_0")) z->SetRect(db->rect);
+    const BayLayout lay = Layout();
+    for (int slot = 0; slot < kEngineBayPartSlots; slot++) {
+        if (Zone* z = engineDialog->GetZone("part_" + std::to_string(slot))) z->SetRect(lay.parts[slot].rect);
     }
-    if (Zone* z = engineDialog->GetZone("screw_0")) z->SetRect(EngineBayScrewZone(GetScrewAnchor(0)));
-}
-
-void EngineBay::SetPendingCarb(int mount, CarburetorType type) {
-    pendingCarb[mount] = type;
-    if (!engineDialog) return;
-    const int screw = 3 + mount;
-    if (Zone* z = engineDialog->GetZone("screw_" + std::to_string(screw))) z->SetRect(EngineBayScrewZone(GetScrewAnchor(screw)));
-}
-
-int EngineBay::GetFirstScrew(int partSlot) {
-    return partSlot == 0 ? 0 : (partSlot == 1 ? 1 : 1 + partSlot);
-}
-
-int EngineBay::GetScrewCount(int partSlot) {
-    return partSlot == 1 ? 2 : 1;
+    for (int i = 0; i < kEngineBayScrewCount; i++) {
+        if (Zone* z = engineDialog->GetZone("screw_" + std::to_string(i))) z->SetRect(EngineBayScrewZone(lay.screws[i]));
+    }
 }
 
 void EngineBay::RefreshPartsForCurrentCar() {
@@ -600,18 +581,15 @@ void EngineBay::RefreshPartsForCurrentCar() {
     // The tuning window keeps its own copy of the level.
     SetKnobPosition(car->GetTuneLevel());
 
-    CarEngine_t engineType = car->GetEngineType();
+    const BayLayout lay = Layout();
     int carbSlots = car->GetCarburetorSlots();
     for (int slot = 0; slot < kEngineBayPartSlots; slot++) {
-        AmigaLibAsset asset = slot == 0   ? EngineBodyAsset(engineType)
-                              : slot == 1 ? ManifoldBodyAsset(car->GetManifoldType(), engineType)
-                                          : CarbBodyAsset(car->GetCarburetor(slot - 2).partType.carburetorType);
-        SetPartAsset(slot, asset);
+        SetPartAsset(slot, lay.parts[slot].asset);
         SetPartVisible(slot, IsPartFitted(slot));
 
         DialogBitmap* db = engineDialog->GetBitmap(GetPartBitmapId(slot));
         if (!db) continue;
-        db->rect = GetPartRect(slot);
+        db->rect = lay.parts[slot].rect;
         db->sourceRect = {0, 0, 0, 0};
         if (Zone* z = engineDialog->GetZone("part_" + std::to_string(slot))) {
             z->SetRect(db->rect);
@@ -620,22 +598,22 @@ void EngineBay::RefreshPartsForCurrentCar() {
     }
 
     if (DialogBitmap* db = engineDialog->GetBitmap("engine_wire"); db && db->bitmap) {
-        db->rect = EngineWireRect(db->bitmap->GetNaturalSize(), engineType);
         db->sourceRect = {0, 0, 0, 0};
-        if (Zone* z = engineDialog->GetZone("wire_0")) z->SetRect(db->rect);
     }
 
     for (int i = 0; i < kEngineBayScrewCount; i++) {
-        bool used = i < 3 || i - 3 < carbSlots;
-        SDL_Point anchor = GetScrewAnchor(i);
+        const int carb = EngineBayScrewCarb(i);
+        bool used = carb < 0 || (carb < carbSlots && EngineBayScrewExists(i));
+        SDL_Point anchor = lay.screws[i];
         if (Zone* z = engineDialog->GetZone("screw_" + std::to_string(i))) {
             z->SetRect(EngineBayScrewZone(anchor));
             z->SetEnabled(used);
         }
         DialogBitmap* db = engineDialog->GetBitmap("screw_" + std::to_string(i));
         if (!db) continue;
-        screwBitmap[i]->SetVisible(used && IsPartFitted(i < 3 ? i == 0 ? 0 : 1 : i - 1));
-        SDL_Rect frameCrop = {0, 0, screwNaturalSize[i].x, screwNaturalSize[i].y / 3};
+        screwBitmap[i]->SetVisible(used && IsPartFitted(EngineBayScrewPart(i)));
+        // DOS has a whole picture per state.
+        SDL_Rect frameCrop = {0, 0, screwNaturalSize[i].x, screwNaturalSize[i].y / (SrLibDosSr1() ? 1 : 3)};
         db->sourceRect = frameCrop;
         db->rect = {anchor.x, anchor.y - frameCrop.h, frameCrop.w, frameCrop.h};
     }
@@ -678,6 +656,8 @@ void EngineBay::SetKnobPosition(int level) {
     if (knobBitmap) {
         // Level 8 is where the indicator's own rect sits (124).
         knobBitmap->rect.x = 108 + level * 2;
+        // DOS: the mark moves 2 rows per ignition step.
+        if (SrLibDosSr1()) knobBitmap->rect = {176, (level - kPerfectTuneLevel) * 2 + 0x4B, 8, 11};
     }
 }
 
@@ -794,6 +774,56 @@ void EngineBay::InitPartsDialog() {
 
 EngineBayView::EngineBayView(Car& car, State& state, std::function<void()> onClose) {
     auto& assets = state.GetAssets();
+    // DOS Street Rod 2: the bay without its tool bar, every bolt seated.
+    if (SrLibDosSr2()) {
+        const std::vector<uint16_t> ramp = GetStandardCarColor(car.GetColor());
+        const int carbs = car.GetCarburetorSlots();
+        const Sr2DosBayLayout lay = ComputeSr2DosBayLayout(static_cast<int>(car.GetEngineType()) % 3,
+                                                           ManifoldClass(car.GetManifoldType()),
+                                                           static_cast<int>(car.GetCarburator().partType.carburetorType),
+                                                           carbs);
+        DialogConfig cfg;
+        cfg.bounds = {0x18, 0, 0xC8, 0xBD};
+        cfg.backgroundColor = {0, 0, 0, 255};
+        cfg.borderColor = {0, 0, 0, 0};
+        cfg.font = assets.GetMainFont();
+        cfg.zones = {Zone("close", "", {0, 0, GAME_WIDTH, GAME_HEIGHT})};
+        cfg.onZoneClick = [onClose](Zone&) { if (onClose) onClose(); };
+        cfg.onDismiss = onClose;
+        auto add = [&](const std::string& id, int pic, SDL_Point at, int z, bool clip) {
+            Bitmap* bmp = assets.GetDosLib2Sprite(pic - 1000, ramp);
+            if (!bmp) return;
+            const SDL_Rect nat = bmp->GetNaturalSize();
+            DialogBitmap db = {bmp, {at.x, at.y, nat.w, nat.h}, z};
+            if (clip) ClipDialogBitmapToRect(db, kSr2DosBayClip, {at.x, at.y, nat.w, nat.h});
+            cfg.bitmaps[id] = db;
+        };
+        auto bolt = [&](int i) {
+            const SDL_Point b = lay.bolts[i];
+            if (b.x == 0 && b.y == 0) return;
+            const std::string id = "bolt_" + std::to_string(i);
+            add(id, 1186, {b.x + 0x18, b.y - 4}, 10, false);
+            if (DialogBitmap* db = &cfg.bitmaps[id]) { db->rect = {b.x + 0x18, b.y - 4, 8, 4}; db->sourceRect = {0, 0, 8, 4}; }
+        };
+        add("backdrop", 1054, {0x18, 0}, 0, false);
+        if (car.HasEngine()) {
+            add("engine", lay.engine.pic, lay.engine.at, 2, true);
+            bolt(0);
+            add("plug", 1075, {lay.connector.x - 0xC, lay.connector.y - 0x14}, 11, false);
+        }
+        if (car.HasManifold()) {
+            add("manifold", lay.manifold.pic, lay.manifold.at, 3, true);
+            bolt(1);
+            bolt(2);
+        }
+        for (int k = 0; k < carbs && k < 3; ++k) {
+            if (!car.HasCarburetor(k) || !lay.carbs[k].pic) continue;
+            add("carb_" + std::to_string(k), lay.carbs[k].pic, lay.carbs[k].at, 4 + k, true);
+            bolt(3 + k);
+        }
+        dialog = std::make_unique<Dialog>(cfg);
+        return;
+    }
     if (assets.GetGame() == SrGame::SR2) {
         const std::vector<uint16_t> ramp = GetStandardCarColor(car.GetColor());
         auto sr2 = [&assets, &ramp](int id) {
@@ -852,12 +882,10 @@ EngineBayView::EngineBayView(Car& car, State& state, std::function<void()> onClo
         return assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, a});
     };
 
-    CarEngine_t engineType = car.GetEngineType();
-    ManifoldType manifoldType = car.GetManifoldType();
-    CarburetorType carbType = car.GetCarburator().partType.carburetorType;
+    const BayLayout lay = LayoutFor(assets, BayPartsOf(car));
 
     // Same bay rect as the garage, so every position table lands the same, on black.
-    SDL_Rect bounds = {24, 0, 200, 189};
+    SDL_Rect bounds = EngineBayBounds();
 
     DialogConfig cfg;
     cfg.bounds = bounds;
@@ -875,33 +903,30 @@ EngineBayView::EngineBayView(Car& car, State& state, std::function<void()> onClo
     // Only fitted parts get an entry: Show() turns every bitmap visible.
     Bitmap* boltBmp = lib(ENGINE_BOLT);
     SDL_Rect boltNatural = boltBmp->GetNaturalSize();
-    SDL_Rect boltCrop = {0, 0, boltNatural.w, boltNatural.h / 3};  // seated frame
-    auto addScrew = [&](int screwIndex, CarburetorType carb) {
-        SDL_Point anchor = EngineBayScrewAnchor(screwIndex, engineType, manifoldType, carb);
-        cfg.bitmaps["screw_" + std::to_string(screwIndex)] = {
-            boltBmp, {anchor.x, anchor.y - boltCrop.h, boltCrop.w, boltCrop.h}, 5, boltCrop};
+    // Amiga: the seated third of the strip. DOS: a whole picture per state, this one tight.
+    SDL_Rect boltCrop = {0, 0, boltNatural.w, boltNatural.h / (SrLibDosSr1() ? 1 : 3)};
+    auto addScrews = [&](int partSlot) {
+        for (int n = 0; n < EngineBayScrewCount(partSlot); n++) {
+            const int screwIndex = EngineBayScrew(partSlot, n);
+            const SDL_Point anchor = lay.screws[screwIndex];
+            cfg.bitmaps["screw_" + std::to_string(screwIndex)] = {
+                boltBmp, {anchor.x, anchor.y - boltCrop.h, boltCrop.w, boltCrop.h}, 5, boltCrop};
+        }
     };
 
     if (car.HasEngine()) {
-        Bitmap* engineBmp = lib(EngineBodyAsset(engineType));
-        Bitmap* wireBmp = lib(ENGINE_WIRE_ATTACHED);
-        cfg.bitmaps["engine_body"] = {engineBmp, EngineBodyRect(engineBmp->GetNaturalSize(), engineType), 2};
-        cfg.bitmaps["engine_wire"] = {wireBmp, EngineWireRect(wireBmp->GetNaturalSize(), engineType), 3};
-        addScrew(0, carbType);
+        cfg.bitmaps["engine_body"] = {lib(lay.parts[0].asset), lay.parts[0].rect, 2};
+        cfg.bitmaps["engine_wire"] = {lib(lay.wire[0].asset), lay.wire[0].rect, 3};
+        addScrews(0);
     }
     if (car.HasManifold()) {
-        Bitmap* manifoldBmp = lib(ManifoldBodyAsset(manifoldType, engineType));
-        cfg.bitmaps["manifold_body"] = {manifoldBmp, ManifoldBodyRect(manifoldBmp->GetNaturalSize(), manifoldType), 2};
-        addScrew(1, carbType);
-        addScrew(2, carbType);
+        cfg.bitmaps["manifold_body"] = {lib(lay.parts[1].asset), lay.parts[1].rect, 2};
+        addScrews(1);
     }
     for (int i = 0; i < car.GetCarburetorSlots(); i++) {
         if (!car.HasCarburetor(i)) continue;
-        const CarburetorType carb = car.GetCarburetor(i).partType.carburetorType;
-        Bitmap* carbBmp = lib(CarbBodyAsset(carb));
-        cfg.bitmaps["carb_body_" + std::to_string(i)] = {
-            carbBmp, CarbBodyRect(carbBmp->GetNaturalSize(), manifoldType, engineType, i), 4};
-        addScrew(3 + i, carb);
+        cfg.bitmaps["carb_body_" + std::to_string(i)] = {lib(lay.parts[2 + i].asset), lay.parts[2 + i].rect, 4};
+        addScrews(2 + i);
     }
 
     dialog = std::make_unique<Dialog>(cfg);

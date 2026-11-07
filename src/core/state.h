@@ -106,6 +106,7 @@ private:
 
     // 3600 ticks/day, 0 = June 16, 1963 (midnight).
     uint32_t elapsedTicks = 0;
+    uint64_t realTimeRemainder = 0;   // TickRealTime's leftover, in tick-milliseconds
 
     // Chosen once per profile and persisted; not re-rolled per race.
     int trackVariant = 0;
@@ -130,6 +131,7 @@ private:
     std::unique_ptr<Intro> intro;
     std::unique_ptr<GrudgeNight> grudgeNight;
     bool pendingCruise = false;
+    void CreateScenes();
     SrLibGameScene pendingCruiseDestination = SCENE_DINER;
     bool arrivingFromCruise = false;
 #ifdef RODLEGACY_DEBUG_UI
@@ -164,7 +166,8 @@ public:
     const std::vector<int>& GetCarSpecModelIndex() const { return mergedCarSpecModelIndex; }
 
     void Init(bool debugMode, const fs::path& gamePath, bool muteAudio = false,
-              SrGame game = SrGame::SR1);
+              SrGame game = SrGame::SR1, bool dos = false);
+
     void InitWithCustomPath(bool debugMode, const std::string& customPath);
 
     int GetBankroll();
@@ -254,6 +257,8 @@ public:
     void AdvanceGameHours(int hours) { elapsedTicks += GameClock::HoursToTicks(hours); }
     // The Amiga games' activity costs, 150 ticks an hour; both games charge the same (docs/sr2_amiga/clock.md).
     void AdvanceTicks(uint32_t ticks) { elapsedTicks += ticks; }
+    // The summer also runs in real time while you play; ms of unpaused time.
+    void TickRealTime(uint64_t ms);
 
     uint32_t GetElapsedTicks() const { return elapsedTicks; }
     void SetElapsedTicks(uint32_t ticks) { elapsedTicks = ticks; }

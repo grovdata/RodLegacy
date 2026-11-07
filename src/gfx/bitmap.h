@@ -11,6 +11,7 @@
 #include "parsers/libp.h"
 #include "core/types.h"
 #include "core/utils.h"
+#include <functional>
 
 enum BitmapAlign {
     BitmapAlignBottom,
@@ -34,9 +35,13 @@ class Bitmap : public IDrawable {
 
         void     LoadBitmap(std::string filename);
         void     LoadSurface(SDL_Surface* src);
-        void     LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int width, int height, bool isMask = false, bool opaque = false);
+        // useAlpha: take each colour's own alpha instead of keying black out.
+        void     LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int width, int height, bool isMask = false, bool opaque = false,
+                                      bool useAlpha = false);
         void     SaveBitmap(int index);
         void     CreateMask(SDL_Surface *mask, SDL_Surface *target, SDL_Rect rect);
+        // Copies rect into target, opaque where front(x, y) (rect-relative), see-through elsewhere.
+        void     CreateMask(const std::function<bool(int, int)>& front, SDL_Surface* target, SDL_Rect rect);
         void     ApplyBumperOverlay(Bitmap* overlay, int offsetX, int offsetY);
 
         void     Align(BitmapAlign b, bool allowStatusBar);

@@ -68,6 +68,8 @@ uint16_t MufflerPulse(uint16_t divisor, int& count, int pulses);
 
 // The engine-bay tune-up tone (1000:7fb1): 30000 + 1024 * |setting|, 39.8 Hz in tune falling to 31.2 Hz.
 uint16_t TuneDivisor(int setting);
+// DOS Street Rod 2's timing light divisor, lower when off timing on every other step.
+uint16_t Sr2TuneDivisor(int ignition, bool odd);
 
 // The car animations' engine note in both DOS games: d is the car's distance in pixels from where it parks
 // (SR2 |AD5C - B866|, SR1 |825E - 8B7C|). The speaker plays 60000 - tone (19.9 Hz parked to 29.8 Hz from 200 px),

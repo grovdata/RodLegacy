@@ -101,6 +101,9 @@ static const SrLibColor DOS_PALETTE[16] = {
     {0xFF, 0xFF, 0x55, 0xFF},  // 15: Yellow
 };
 
+// DOS Street Rod 2's screen palette registers outside the race; 6 and 7 are the car's paint.
+static const std::vector<uint8_t> DOS_SR2_SCREEN_REGS = {0, 0, 8, 13, 15, 7, 0, 0, 1, 2, 9, 12, 5, 10, 6, 14};
+
 extern const char *SrLibArchiveNames[];
 extern const uint32_t SrLibArchiveChecksums[];
 
@@ -178,6 +181,8 @@ inline SrLibCarDecal CarBodyDecal(uint8_t body) {
 }
 
 extern const char* SrLibCarDecalNames[16];
+// SR1 DOS: the single masked LIB2 picture of each of the 8 stock stickers, in Amiga order.
+extern const int SrLibDosSr1StickerPics[8];
 
 enum CarVendor_t {
     CarVendorChrysler = 0,
@@ -1059,6 +1064,34 @@ enum DosLib2Asset {
     DOS_LIB2_SE_DECAL_8 = 193
 };
 
+// DOS picture ids as SR.EXE writes them: LIB1 index as is, LIB2 index + HOT_DATA_SPRITE_BASE.
+// The DOS picture showing the same thing as a Street Rod lib.p asset, -1 when none does.
+int DosSr1PictureForAmiga(int amigaId);
+// Street Rod 2: LIB1 index, LIB2 index + 1000, LIB3 index + 2000.
+int DosSr2PictureForAmiga(int amigaId);
+// Street Rod screens that Street Rod 2 reuses (by Street Rod lib.p id): its DOS pictures for them.
+int DosSr2PictureForSr1Screen(int amigaId);
+
+// The colours of 16 EGA palette register values.
+Palette DosPaletteFromRegisters(const std::vector<uint8_t>& regs);
+
+// SR.EXE (unpacked) data at seg:off of its load image; empty when out of range.
+std::vector<uint8_t> DosExeRead(const std::vector<uint8_t>& exe, uint16_t seg, uint16_t off, size_t n);
+static constexpr uint16_t DOS_SR1_DGROUP = 0x3E96;
+static constexpr uint16_t DOS_SR2_DGROUP = 0x3E08;
+
+// Street Rod DOS road-side line shapes, [type][size].
+struct DosShapeLine {
+    int8_t dx, dy, w, colour;
+};
+std::vector<std::vector<std::vector<DosShapeLine>>> ParseDosShapes(const std::vector<uint8_t>& exe);
+// DOS Street Rod 2's SR2_SHP format-A sets by its directory; the format-B sets (23..25) come back empty.
+std::vector<std::vector<std::vector<DosShapeLine>>> ParseDosSr2Shapes(const std::vector<uint8_t>& shp,
+                                                                     const std::vector<uint8_t>& directory);
+// The Aqueduct's format-B sets 23..25: [set - 23][group][turned variant] -> lines.
+std::vector<std::vector<std::vector<std::vector<DosShapeLine>>>> ParseDosSr2ShapesB(
+    const std::vector<uint8_t>& shp, const std::vector<uint8_t>& directory);
+
 
 // SRSE LIB2 from the "Street Rod SE" DOS data disk. Same format and 268-entry layout as stock DOS LIB2; only
 // the 25 cars, the 8 stickers and three racing-view car sprites differ.
@@ -1094,10 +1127,10 @@ enum SrseLib2Asset {
     SRSE_LIB2_NEWSPAPER_OSCAR_NOMINATIONS = 25,
     SRSE_LIB2_NEWSPAPER_NO_US_SOLDIERS_IN_VIETNAM = 26,
     SRSE_LIB2_NEWSPAPER_SIDEBAR = 27,
-    SRSE_LIB2_CAR_WHEEL_1 = 28,
-    SRSE_LIB2_CAR_WHEEL_2 = 29,
-    SRSE_LIB2_CAR_WHEEL_3 = 30,
-    SRSE_LIB2_CAR_WHEEL_4 = 31,
+    SRSE_LIB2_BRAND_WHEEL_1 = 28,
+    SRSE_LIB2_BRAND_WHEEL_2 = 29,
+    SRSE_LIB2_BRAND_WHEEL_3 = 30,
+    SRSE_LIB2_BRAND_WHEEL_4 = 31,
     SRSE_LIB2_GARAGE_SCREEN = 32,
     SRSE_LIB2_PONTIAC_2DR_COUPE_1939_FRONT_BUMPER_STRIPPED = 33, // 24x16 - car slot 0
     SRSE_LIB2_CARJACK_1 = 34,
@@ -1131,10 +1164,10 @@ enum SrseLib2Asset {
     SRSE_LIB2_CADILLAC_ELDORADO_CONVERTIBLE_1959_CHOPPED_ROOF = 62, // 120x15 - car slot 7
     SRSE_LIB2_OLDSMOBILE_98_1955_CHOPPED_ROOF = 63, // 112x17 - car slot 4
     SRSE_LIB2_CHEVROLET_NOMAD_WAGON_1955_CHOPPED_ROOF = 64, // 152x19 - car slot 3
-    SRSE_LIB2_BRAND_WHEEL_1 = 65,
-    SRSE_LIB2_BRAND_WHEEL_2 = 66,
-    SRSE_LIB2_BRAND_WHEEL_3 = 67,
-    SRSE_LIB2_BRAND_WHEEL_4 = 68,
+    SRSE_LIB2_STOCK_WHEEL_1 = 65,
+    SRSE_LIB2_STOCK_WHEEL_2 = 66,
+    SRSE_LIB2_STOCK_WHEEL_3 = 67,
+    SRSE_LIB2_STOCK_WHEEL_4 = 68,
     SRSE_LIB2_ENGINE_WINDOW_FRAME = 69,
     SRSE_LIB2_TRANSMISSION_WINDOW = 70,
     SRSE_LIB2_ENGINE_TUNING_WINDOW = 71,
@@ -1805,6 +1838,8 @@ struct DOSBitmapEntry_t {
     uint8_t padding;            // always 0
     uint32_t offset;
     uint16_t sizeEncoded;
+    uint32_t dataStart;         // file offset of the end of the directory
+    bool sr2;                   // `00 00` / `FF 00` are the literal bytes tokens[0] / tokens[1]
 };
 #pragma pack(pop)
 
@@ -2035,13 +2070,16 @@ class BitmapParser {
     std::pair<int, int>                                  GetSpritesheetInfo(SrLibFile location, int index, SrGame game = SrGame::SR1);
     void                                            SavePaletteToPNG(const Palette& palette, const std::string& filename);
 
-    std::pair<int, std::vector<DOSBitmapEntry_t>>   ReadEntriesDOS(const std::vector<uint8_t>& data);
+    // Street Rod 2's directory record is 28 bytes: {w, h, u8 depth, u8 masked, tokens[16], u32 offset, u16 size}.
+    std::pair<int, std::vector<DOSBitmapEntry_t>>   ReadEntriesDOS(const std::vector<uint8_t>& data, bool sr2 = false);
     std::vector<uint8_t>                            GetPackedDataDOS(const std::vector<uint8_t>& data, const DOSBitmapEntry_t& entry, int totalEntriesCount);
     std::vector<uint8_t>                            UnpackDataDOS(const DOSBitmapEntry_t& sprite, const std::vector<uint8_t>& data);
     std::vector<uint8_t>                            ReadImageDOS(const std::vector<uint8_t>& data, const DOSBitmapEntry_t& entry, int index, int totalEntriesCount);
     Palette                                         GetDOSPalette(int spriteType = 0);
     // carPalette is a 9-step ramp; a shorter one returns the stock DOS colours.
-    Palette                                         GetDOSCarPalette(int spriteType, const std::vector<uint16_t>& carPalette);
+    Palette                                         GetDOSCarPalette(int spriteType, const std::vector<uint16_t>& carPalette,
+                                                                     int darkEntry = DOS_CAR_SHADE_DARK,
+                                                                     int lightEntry = DOS_CAR_SHADE_LIGHT);
     std::vector<SrLibColor>                         PlanarToChunky(const std::vector<uint8_t>& data, DOSBitmapEntry_t entry, const Palette& palette);
 };
 
@@ -2360,6 +2398,9 @@ class DataParser {
         // Same as ParseDriverNames, for SR2's block sizes.
         std::vector<std::string> ParseDriverNamesSR2(const std::vector<uint8_t>& sr2_data);
         std::vector<CarSpriteRefs>  ParseCarSpritesDOS(const std::vector<uint8_t>& hot_data);
+        // DOS Street Rod 2's SR2_DATA: pictures as LIB2 indices, layout and hot spots in Street Rod's field order.
+        std::vector<CarSpriteRefs>  ParseCarSpritesDOSSr2(const std::vector<uint8_t>& sr2Data);
+        CarMetadata_t* ReadCarLayoutDOSSr2(const std::vector<uint8_t>& sr2Data, int* outCount);
         // Same block on the Amiga: 22 or 26 records of five one-based u16.
         std::vector<CarSpriteRefs>  ParseCarSpritesAmiga(const std::vector<uint8_t>& sr_data, SrGame game);
         CarMetadata_t* SrLibDataReadDataFromBufferDOS(const uint8_t* data, size_t dataSize, int* outCount);
@@ -2424,7 +2465,15 @@ public:
 };
 
 int SrLibQueryGetCarRoofYOffset(SrLibGameScene scene, int spriteHeight, SrGame game = SrGame::SR1);
-int SrLibQueryGetCarIdleX(SrLibGameScene scene);
+// spriteWidth is needed for the DOS layout, which centres the car.
+int SrLibQueryGetCarIdleX(SrLibGameScene scene, int spriteWidth = 0);
+// The DOS art and layouts this run draws, the running game's; Off is the Amiga's.
+enum class SrDosArt { Off, Sr1, Sr2 };
+void SrLibSetDosArt(SrDosArt art);
+SrDosArt SrLibDosArt();
+inline bool SrLibDos() { return SrLibDosArt() != SrDosArt::Off; }
+inline bool SrLibDosSr1() { return SrLibDosArt() == SrDosArt::Sr1; }
+inline bool SrLibDosSr2() { return SrLibDosArt() == SrDosArt::Sr2; }
 CarVendor_t SrLibQueryGetCarVendor(int carIndex);
 
 enum SrLibStatus {

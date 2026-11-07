@@ -75,6 +75,7 @@ SFont_Font* SFont_InitFont(SDL_Surface* Surface)
 
     Font = (SFont_Font *) malloc(sizeof(SFont_Font));
     Font->Surface = Surface;
+    Font->SpaceWidth = 5;
 
     SDL_LockSurface(Surface);
 
@@ -134,7 +135,7 @@ void SFont_Write(SDL_Surface *Surface, const SFont_Font *Font,
         charoffset = ((int) (*c - 33)) * 2 + 1;
         /* skip spaces and nonprintable characters */
         if (*c == ' ') {
-            x += 5;
+            x += Font->SpaceWidth;
             continue;
         }
 
@@ -170,7 +171,7 @@ int SFont_TextWidth(const SFont_Font *Font, const char *text)
          * width will clip the text. Write advances a space by a fixed 5px
          * (spaces have no glyph in the font), not by CharPos[2]-CharPos[1]. */
         if (*c == ' ') {
-            width += 5;
+            width += Font->SpaceWidth;
             continue;
         }
 	charoffset = ((int) *c - 33) * 2 + 1;

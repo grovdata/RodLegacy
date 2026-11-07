@@ -23,12 +23,10 @@ enum EngineBayState {
     ENGINE_BAY_PARTS
 };
 
-// Shared with garage_engine_bay_install.cpp, which swaps bitmaps on install.
-AmigaLibAsset EngineBodyAsset(CarEngine_t type);
-AmigaLibAsset ManifoldBodyAsset(ManifoldType type, CarEngine_t engine);
-AmigaLibAsset CarbBodyAsset(CarburetorType type);
-
 class Car;
+
+// What the car itself carries, slot by slot.
+BayParts BayPartsOf(const Car& car);
 
 class EngineBay {
 private:
@@ -50,14 +48,12 @@ private:
     // Each mount needs its own Bitmap: SetVisible on a shared asset would hide them all.
     std::unique_ptr<Bitmap> carbBitmap[3];
 
-    // The engine being fitted, whose block sets the wire and screw spots before the car has it.
-    CarEngine_t pendingEngine{};
-    bool hasPendingEngine = false;
-    CarburetorType pendingCarb[kMaxCarburetors]{};
+    // Garage's view, which counts the parts still being fitted.
+    std::function<BayParts()> partsSource;
 
 public:
     EngineBay(int tuneLevel, State& state, ButtonCallback buttonCallback, ZoneHoverCallback zoneHoverCallback = nullptr,
-              ZoneClickCallback zoneClickCallback = nullptr);
+              ZoneClickCallback zoneClickCallback = nullptr, std::function<BayParts()> partsSource = nullptr);
     ~EngineBay();
     
     Dialog* GetDialog();
@@ -76,11 +72,10 @@ public:
     void SetPartAsset(int partSlot, AmigaLibAsset asset);
     void SetPartVisible(int partSlot, bool visible);
     SDL_Point GetScrewAnchor(int screwIndex);
-    void SetPendingEngine(CarEngine_t type);
-    void ClearPendingEngine() { hasPendingEngine = false; }
-    void SetPendingCarb(int mount, CarburetorType type);
-    static int GetScrewCount(int partSlot);
-    static int GetFirstScrew(int partSlot);
+    BayParts Parts();
+    BayLayout Layout();
+    // Part and screw hot spots, after a part starts going in.
+    void UpdateZones();
     void SetKnobPosition(int level);
     void InitPartsDialog();
     SDL_Point GetScrewNaturalSize(int screwIndex) const { return screwNaturalSize[screwIndex]; }

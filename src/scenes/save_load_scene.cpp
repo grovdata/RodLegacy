@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include "dialogs/dos_ui.h"
 
 namespace {
 
@@ -242,6 +243,11 @@ void SaveLoadScene::BuildDialog() {
     ListDialogConfig listCfg;
     listCfg.labels = labels;
     listCfg.listBoxRect = kListRect;
+    if (SrLibDos()) {
+        // DOS rows are 9 pixels.
+        listCfg.listBoxRect = {88, 33, 91, 136};
+        listCfg.rowHeight = 9;
+    }
     // The artwork leaves no room for a read-out.
     listCfg.selectedItemRect = {0, 0, 0, 0};
     listCfg.textColor = kTextColor;
@@ -358,11 +364,12 @@ void SaveLoadScene::ConfirmOverwrite(const fs::path& target, const std::string& 
     DialogConfig cfg;
     cfg.bounds = box;
     cfg.backgroundColor = {0x90, 0x90, 0x90, 0xFF};
+    cfg.dosScheme = dosui::kMessage;
     cfg.borderColor = {0xFF, 0xFF, 0xFF, 0xFF};
     cfg.contentAreas = std::vector<SDL_Rect>{box};
     cfg.font = state.GetAssets().GetMainFont();
     cfg.texts = std::vector<DialogTextConfig>{
-        {SDL_Rect{38, 103, 248, 10}, "Overwrite " + name + " ?", kTextColor, true}
+        {SDL_Rect{38, 103, 248, 10}, "Overwrite " + name + " ?", {0xFF, 0xFF, 0xFF, 0xFF}, true}
     };
     // No Enter default: this throws a save away, and Enter is how you got here.
     cfg.buttons = std::vector<ButtonConfig>{

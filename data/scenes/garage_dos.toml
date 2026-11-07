@@ -1,0 +1,91 @@
+# Street Rod DOS: SR.EXE garage records 116-133 (DS:09F4, 18 bytes each). The car's own spots come from HOT_DATA.
+
+[[zones]]
+id = "drink"
+text = "Wanna drink ?"
+rect = [3, 159, 10, 27]
+
+[[zones]]
+id = "newspaper"
+text = "Check out the newspaper"
+rect = [14, 154, 35, 24]
+
+[[zones]]
+id = "tires"
+text = "Change tires"
+rect = [134, 154, 27, 32]
+
+[[zones]]
+id = "paint_job"
+text = "New paint job - $20"
+rect = [224, 158, 36, 24]
+
+[[zones]]
+id = "gas_can"
+text = "Wanna tank ?"
+rect = [284, 159, 28, 29]
+
+[[zones]]
+id = "car_info"
+text = "Car info"
+rect = [253, 92, 30, 8]
+
+[[zones]]
+id = "calendar"
+text = "Calendar"
+rect = [296, 31, 22, 60]
+
+[[zones]]
+id = "music"
+text = "Squelsh it !"
+rect = [255, 49, 30, 12]
+
+[[zones]]
+id = "stickers"
+text = "Stickers - $5"
+rect = [214, 52, 20, 9]
+
+[[zones]]
+id = "sell_parts"
+text = "Sell parts"
+rect = [97, 69, 21, 19]
+
+[[zones]]
+id = "menu"
+text = "Time to quit"
+rect = [156, 52, 28, 22]
+
+[[zones]]
+id = "select_car"
+text = "Cars"
+rect = [69, 33, 200, 14]
+
+[[zones]]
+id = "goto_diner"
+text = "Hit the street"
+rect = [0, 28, 39, 100]
+
+[[zones]]
+id = "rear_bumper"
+text = "Rear bumper"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "front_bumper"
+text = "Front bumper"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "roof"
+text = "Roof"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "transmission"
+text = "Transmission"
+rect = [0, 0, 0, 0]
+
+[[zones]]
+id = "engine"
+text = "Pop the hood"
+rect = [0, 0, 0, 0]

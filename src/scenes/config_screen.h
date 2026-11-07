@@ -59,5 +59,10 @@ std::vector<ZipPackStatus> ScanDirectory(const fs::path& dir);
 // or empty path if the user quit.
 fs::path RunConfigScreen(SDL_Renderer* renderer);
 
-// Street Rod 1 or 2, for a folder holding both. False if the user quit.
-bool RunGamePicker(SDL_Renderer* renderer, SrGame* game);
+struct GameChoice {
+    SrGame game;
+    bool dos;
+};
+
+// Which game and version to play, out of those whose files are there. False if the user quit.
+bool RunGamePicker(SDL_Renderer* renderer, const std::vector<GameChoice>& choices, GameChoice* picked);

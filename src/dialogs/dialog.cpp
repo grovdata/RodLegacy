@@ -1,4 +1,5 @@
 #include "dialogs/dialog.h"
+#include "dialogs/dos_ui.h"
 #include "ui/rectangle.h"
 #include "ui/button.h"
 #include "gfx/bitmap.h"
@@ -36,10 +37,13 @@ Dialog::Dialog(const DialogConfig& config) : mainBitmap(nullptr), config(config)
             x = text.rect.x + (text.rect.w - textWidth) / 2;
         }
         
+        // Tinting the glyphs at blit time lets each text keep its own colour.
+        const SDL_Color c = config.contentAreas.empty() ? text.color : dosui::PanelText(DosScheme(), text.color);
+        SDL_SetSurfaceColorMod(config.font->Surface, c.r, c.g, c.b);
         SFont_Write(mainBitmap->GetSurface(), config.font, x, text.rect.y, text.text.c_str());
-        SDL_SetTextureColorMod(mainBitmap->GetTexture(), text.color.r, text.color.g, text.color.b);
-        mainBitmap->UpdateFromSurface();
+        SDL_SetSurfaceColorMod(config.font->Surface, 0xFF, 0xFF, 0xFF);
     }
+    mainBitmap->UpdateFromSurface();
     bitmaps = config.bitmaps;
     for (const auto& bitmap : config.bitmaps) {
         bool useSourceRect = (bitmap.second.sourceRect.w > 0 && bitmap.second.sourceRect.h > 0);
@@ -61,6 +65,10 @@ Dialog::~Dialog() {
     }
 }
 
+int Dialog::DosScheme() const {
+    return dosui::Resolve(config.dosScheme, config.backgroundColor);
+}
+
 void Dialog::OnButtonPressed(int index) {
     if (config.onButtonPressed) {
         config.onButtonPressed(index);
@@ -70,14 +78,15 @@ void Dialog::OnButtonPressed(int index) {
 void Dialog::AddContentArea(const SDL_Rect& area, SDL_Color fillColor, SDL_Color borderColor) {
     RectangleConfig config;
     config.rect = area;
-    config.fillColor = fillColor;
-    config.borderColor = borderColor;
+    config.fillColor = dosui::PanelFill(DosScheme(), fillColor);
+    config.borderColor = dosui::Frame(DosScheme(), borderColor);
     config.inset = 1;
     
     contentAreas.push_back(new Rectangle(config));
 }
 
 void Dialog::AddLine(SDL_Rect rect, SDL_Color color) {
+    color = dosui::Frame(DosScheme(), color);
     SDL_FillRect(mainBitmap->GetSurface(), &rect, SDL_MapRGB(mainBitmap->GetSurface()->format, color.r, color.g, color.b));
     mainBitmap->UpdateFromSurface();
 }

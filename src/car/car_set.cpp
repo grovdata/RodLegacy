@@ -14,7 +14,11 @@ int TireHeight(CarSetArt art) {
 int CarSetWheelY(int carSet, int bodySpriteHeight) {
     const std::vector<CarSetDef>& defs = GetCarSetDefs();
     if (carSet < 0 || carSet >= (int)defs.size()) return 0;
-    return std::max(0, bodySpriteHeight - TireHeight(defs[carSet].art));
+    return CarSetWheelY(defs[carSet].art, bodySpriteHeight);
+}
+
+int CarSetWheelY(CarSetArt art, int bodySpriteHeight) {
+    return std::max(0, bodySpriteHeight - TireHeight(art));
 }
 
 const std::vector<CarSetDef>& GetCarSetDefs() {
