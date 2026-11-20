@@ -1,0 +1,16 @@
+[binaries]
+c = 'ppc-morphos-gcc'
+cpp = 'ppc-morphos-g++'
+ar = 'ppc-morphos-ar'
+strip = 'ppc-morphos-strip'
+pkgconfig = 'pkg-config'
+cmake = 'cmake'
+
+[host_machine]
+system = 'morphos'
+cpu_family = 'ppc'
+cpu = 'ppc'
+endian = 'big'
+
+[properties]
+needs_exe_wrapper = true

@@ -80,8 +80,12 @@ elif host_machine.system() == 'darwin'
         ]
     )
     sdl2_mixer_dep = sdl2_mixer_proj.get_variable('sdl2_mixer_dep')
+elif host_machine.system() == 'morphos'
+    # MorphOS SDK ships SDL2_image / SDL2_mixer (AmigaGCConDocker /gg).
+    sdl2_image_dep = dependency('SDL2_image', static: true)
+    sdl2_mixer_dep = dependency('SDL2_mixer', static: true)
 elif host_machine.system() in ['windows', 'haiku']
-    # Windows, Haiku: Use subprojects for static linking (for cross-compilation)
+    # Windows, Haiku: subprojects for static linking (cross-compilation)
     sdl2_image_proj = subproject('sdl2_image',
         default_options: [
             'default_library=static',
@@ -312,6 +316,11 @@ c_args = ['-ggdb2', '-O0']
 # miniz (vendored) built as its own library with warnings suppressed, same
 # treatment as the other vendored deps (ADFlib, SDL2_image) - not our code to
 # fix warnings in.
+miniz_c_args = c_args
+if host_machine.system() == 'morphos'
+    # noixemul has no utime(); zip timestamps are not needed here.
+    miniz_c_args += ['-DMINIZ_NO_TIME']
+endif
 miniz_lib = static_library(
     'miniz',
     files(
@@ -321,7 +330,7 @@ miniz_lib = static_library(
         'include' / 'miniz' / 'miniz_zip.c'
     ),
     include_directories: inc_dirs,
-    c_args: c_args,
+    c_args: miniz_c_args,
     override_options: ['warning_level=0'],
 )
 miniz_dep = declare_dependency(

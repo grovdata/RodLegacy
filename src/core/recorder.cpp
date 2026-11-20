@@ -128,6 +128,14 @@ bool RunFfmpeg(const std::string& cmd) {
 }
 
 bool FfmpegOpen() { return recordStdin != nullptr; }
+#elif defined(__MORPHOS__)
+// noixemul has no popen/pclose; screen recording stays off on MorphOS.
+bool FfmpegAvailable() { return false; }
+bool OpenFfmpeg(const std::string&) { return false; }
+bool WriteFfmpeg(const void*, size_t) { return false; }
+void CloseFfmpeg() {}
+bool RunFfmpeg(const std::string&) { return false; }
+bool FfmpegOpen() { return false; }
 #else
 FILE* recordPipe = nullptr;
 

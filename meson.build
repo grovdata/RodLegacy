@@ -30,6 +30,9 @@ elif host_machine.system() == 'windows'
     # adf.c calls GetTempPathA/GetTempFileNameA. sdl2.pc supplies its own explicit
     # -l list, and kernel32 is not in it, so name it here.
     game_link_args = ['-lkernel32']
+elif host_machine.system() == 'morphos'
+    # 64-bit atomics need libatomic on PPC MorphOS.
+    game_link_args = ['-latomic']
 else
     game_link_args = []
 endif
@@ -54,41 +57,42 @@ executable('rodlegacy',
     win_subsystem: 'windows',
 )
 
-executable('pc_speaker_test',
-    sources: [
-        'src/audio/pc_speaker.cpp',
-        'src/audio/pc_speaker_test.cpp',
-    ],
-    include_directories: inc_dirs,
-    dependencies: [sdl2_dep, exepack_dep],
-    cpp_args: cpp_args,
-)
-
-
-sdl3_dep = dependency('sdl3', required: false)
-if sdl3_dep.found()
-    executable('amiga_music_player',
+if host_machine.system() != 'morphos'
+    executable('pc_speaker_test',
         sources: [
-            'src/tools/music_player/music_player.cpp',
-            'src/parsers/adf.c',
+            'src/audio/pc_speaker.cpp',
+            'src/audio/pc_speaker_test.cpp',
         ],
-        include_directories: [inc_dirs],
-        dependencies: [sdl3_dep, adflib_dep],
+        include_directories: inc_dirs,
+        dependencies: [sdl2_dep, exepack_dep],
         cpp_args: cpp_args,
-        c_args: c_args,
     )
 
-    executable('sr2_dos_player',
-        sources: [
-            'src/tools/sr2_dos_player/sr2_dos_player.cpp',
-            'src/audio/sr2_mus.cpp',
-            'src/include/opl3/opl3.c',
-        ],
-        include_directories: [inc_dirs],
-        dependencies: [sdl3_dep],
-        cpp_args: cpp_args,
-        c_args: c_args,
-    )
+    sdl3_dep = dependency('sdl3', required: false)
+    if sdl3_dep.found()
+        executable('amiga_music_player',
+            sources: [
+                'src/tools/music_player/music_player.cpp',
+                'src/parsers/adf.c',
+            ],
+            include_directories: [inc_dirs],
+            dependencies: [sdl3_dep, adflib_dep],
+            cpp_args: cpp_args,
+            c_args: c_args,
+        )
+
+        executable('sr2_dos_player',
+            sources: [
+                'src/tools/sr2_dos_player/sr2_dos_player.cpp',
+                'src/audio/sr2_mus.cpp',
+                'src/include/opl3/opl3.c',
+            ],
+            include_directories: [inc_dirs],
+            dependencies: [sdl3_dep],
+            cpp_args: cpp_args,
+            c_args: c_args,
+        )
+    endif
+
+    subdir('tests')
 endif
-
-subdir('tests')
