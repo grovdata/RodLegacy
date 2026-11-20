@@ -53,6 +53,23 @@ Gamepad gamepad;
 Uint64 startTime = SDL_GetTicks64();
 
 Mouse mouse;
+
+static void ShutdownSdl() {
+    mouse.unloadAllPointers();
+    if (AudioManager* am = state.GetAssets().GetAudioManager()) am->Shutdown();
+    // DestroyRenderer frees textures. Avoid double-free.
+    sdl2::AbandonTextures();
+    if (renderer) {
+        SDL_DestroyRenderer(renderer);
+        renderer = nullptr;
+    }
+    if (win) {
+        SDL_DestroyWindow(win);
+        win = nullptr;
+    }
+    Mix_CloseAudio();
+    SDL_Quit();
+}
 bool isFullScreen = false;
 int screenshotCounter = 1;
 bool screenshotPending = false;
@@ -522,10 +539,7 @@ int main(int argc, char* argv[]) {
     if (needsConfig) {
         gamePath = RunConfigScreen(renderer);
         if (gamePath.empty()) {
-            SDL_DestroyRenderer(renderer);
-            SDL_DestroyWindow(win);
-            Mix_CloseAudio();
-            SDL_Quit();
+            ShutdownSdl();
             return 0;
         }
         AssetManager::SaveGamePath(gamePath);
@@ -542,10 +556,7 @@ int main(int argc, char* argv[]) {
     GameChoice picked = {game, dosArg};
     if (!gameGiven && !selfTestSave && choices.size() > 1) {
         if (!RunGamePicker(renderer, choices, &picked)) {
-            SDL_DestroyRenderer(renderer);
-            SDL_DestroyWindow(win);
-            Mix_CloseAudio();
-            SDL_Quit();
+            ShutdownSdl();
             return 0;
         }
     } else if (picked.game == SrGame::SR1 && !hasSr1 && hasSr2) {
@@ -571,10 +582,7 @@ int main(int argc, char* argv[]) {
         if (selfTestSave) return RunSaveRoundTripSelfTest() ? 0 : 1;
     } catch (const std::exception& e) {
         LOG_INFO("Failed to initialize game state: %s", e.what());
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(win);
-            Mix_CloseAudio();
-        SDL_Quit();
+        ShutdownSdl();
         return 1;
     }
 
@@ -775,10 +783,7 @@ int main(int argc, char* argv[]) {
     state.GetAssets().SaveSettings();
 
     debugUi.Shutdown();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(win);
-    Mix_CloseAudio();
-    SDL_Quit();
+    ShutdownSdl();
 
     return 0;
 }

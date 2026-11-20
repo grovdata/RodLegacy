@@ -110,9 +110,7 @@ public:
 
     void unloadAllPointers() {
         for (auto& [type, texture] : pointerTextures) {
-            if (texture) {
-                SDL_DestroyTexture(texture);
-            }
+            sdl2::DestroyTexture(texture);
         }
         pointerTextures.clear();
         cursorTexture = nullptr;

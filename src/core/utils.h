@@ -37,9 +37,15 @@ T getRandomElement(const std::set<T>& inputSet) {
 }
 
 namespace sdl2 {
+    inline bool texturesAlive = true;
+    inline void AbandonTextures() { texturesAlive = false; }
+    inline void DestroyTexture(SDL_Texture* ptr) {
+        if (ptr && texturesAlive) SDL_DestroyTexture(ptr);
+    }
+
     struct SDL_Deleter {
         void operator()(SDL_Surface*  ptr) { if (ptr) SDL_FreeSurface(ptr); }
-        void operator()(SDL_Texture*  ptr) { if (ptr) SDL_DestroyTexture(ptr); }
+        void operator()(SDL_Texture*  ptr) { DestroyTexture(ptr); }
         void operator()(SDL_Renderer* ptr) { if (ptr) SDL_DestroyRenderer(ptr); }
         void operator()(SDL_Window*   ptr) { if (ptr) SDL_DestroyWindow(ptr); }
         void operator()(SDL_RWops*    ptr) { if (ptr) SDL_RWclose(ptr); }

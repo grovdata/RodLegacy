@@ -303,10 +303,8 @@ void Driving::LoadTrackData() {
 }
 
 Driving::~Driving() {
-    if (roadTexture) {
-        SDL_DestroyTexture(roadTexture);
-        roadTexture = nullptr;
-    }
+    sdl2::DestroyTexture(roadTexture);
+    roadTexture = nullptr;
 }
 
 // Init runs once at game start, so this re-runs per race.
@@ -791,10 +789,7 @@ void Driving::DrawScene() {
 
         SDL_Surface* racingSurface = racing->GetSurface();
         if (racingSurface) {
-            if (roadTexture) {
-                SDL_DestroyTexture(roadTexture);
-            }
-
+            sdl2::DestroyTexture(roadTexture);
             roadTexture = SDL_CreateTextureFromSurface(renderer, racingSurface);
             if (roadTexture) {
                 // The scale-quality hint is set after the renderer exists, so it isn't reliably applied.
