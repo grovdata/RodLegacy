@@ -228,7 +228,6 @@ public:
 
 private:
     std::map<AudioSampleType, AudioSample> samples;
-    SDL_AudioDeviceID audioDevice = 0;
 
     std::unique_ptr<AmigaMusic> amigaMusic_;
     // SR2 AdLib music (optional -- requires MSR.SND and the .MUS files)
@@ -284,7 +283,6 @@ private:
 
     bool allPaused_ = false;
     bool musicWasPlaying_ = false;
-    std::vector<SDL_AudioDeviceID> pausedDevices_;
 
     bool LoadRawAudio(const uint8_t* data, size_t size, AudioSample& sample, uint32_t sampleRate = 22050);
 

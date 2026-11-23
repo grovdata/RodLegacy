@@ -1,5 +1,6 @@
 #include "audio/pc_speaker.h"
 #include "audio/record_tap.h"
+#include "audio/audio_output.h"
 #include <fstream>
 #include <vector>
 #include <cstring>
@@ -266,39 +267,31 @@ PCSpeaker::~PCSpeaker()
 
 bool PCSpeaker::Init(int sample_rate)
 {
-    sample_rate_ = sample_rate;
-
-    SDL_AudioSpec want{}, have{};
-    want.freq     = sample_rate;
-    want.format   = AUDIO_S16SYS;
-    want.channels = 1;
-    want.samples  = 512;
-    want.callback = AudioCallback;
-    want.userdata = this;
-
-    device_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!device_) return false;
-
-    SDL_PauseAudioDevice(device_, 0);
+    if (!AudioOutput::Ready()) return false;
+    (void)sample_rate;
+    sample_rate_ = AudioOutput::SampleRate();
+    if (sourceId_ < 0) {
+        sourceId_ = AudioOutput::AddSource(&PCSpeaker::MixerFill, this);
+        if (sourceId_ < 0) return false;
+    }
     return true;
 }
 
 void PCSpeaker::Shutdown()
 {
-    if (device_) {
-        SDL_PauseAudioDevice(device_, 1);
-        SDL_CloseAudioDevice(device_);
-        device_ = 0;
+    if (sourceId_ >= 0) {
+        AudioOutput::RemoveSource(sourceId_);
+        sourceId_ = -1;
     }
 }
 
 void PCSpeaker::SetNotes(const std::vector<SrNote>& notes)
 {
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     notes_    = notes;
     note_idx_ = 0;
     note_ticks_ = 0;
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void PCSpeaker::Play()
@@ -316,18 +309,12 @@ void PCSpeaker::Stop()
 
 void PCSpeaker::Pause()
 {
-    if (!paused_ && device_) {
-        SDL_PauseAudioDevice(device_, 1);
-        paused_ = true;
-    }
+    paused_ = true;
 }
 
 void PCSpeaker::Resume()
 {
-    if (paused_ && device_) {
-        SDL_PauseAudioDevice(device_, 0);
-        paused_ = false;
-    }
+    paused_ = false;
 }
 
 void PCSpeaker::TickISR()
@@ -389,10 +376,18 @@ void PCSpeaker::FillBuffer(int16_t* buf, int frames)
     }
 }
 
-void PCSpeaker::AudioCallback(void* userdata, uint8_t* stream, int len)
+void PCSpeaker::MixerFill(void* userdata, int16_t* stereo, int frames)
 {
     auto* self = static_cast<PCSpeaker*>(userdata);
-    int frames = len / (int)sizeof(int16_t);
-    self->FillBuffer(reinterpret_cast<int16_t*>(stream), frames);
-    record_tap::Write("pc_speaker", self->sample_rate_, 1, stream, len);
+    if (self->paused_) {
+        std::memset(stereo, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
+        return;
+    }
+    std::vector<int16_t> mono(static_cast<size_t>(frames));
+    self->FillBuffer(mono.data(), frames);
+    for (int i = 0; i < frames; ++i) {
+        stereo[i * 2] = stereo[i * 2 + 1] = mono[static_cast<size_t>(i)];
+    }
+    record_tap::Write("pc_speaker", self->sample_rate_, 2, stereo,
+                      frames * 2 * (int)sizeof(int16_t));
 }

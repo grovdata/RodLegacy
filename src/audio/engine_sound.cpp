@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "audio/engine_sound.h"
+#include "audio/audio_output.h"
 #include "audio/record_tap.h"
 #include <cmath>
 #include <cstdio>
@@ -27,87 +28,55 @@ bool EngineSound::Initialize(const std::vector<int8_t>& sampleData) {
         LOG_INFO("EngineSound::Initialize - Empty sample data provided");
         return false;
     }
+    if (!AudioOutput::Ready()) {
+        LOG_INFO("EngineSound::Initialize - AudioOutput not ready");
+        return false;
+    }
 
     baseSample = sampleData;
-    LOG_INFO("EngineSound::Initialize - Loaded %zu bytes of engine sound", baseSample.size());
-
-    SDL_AudioSpec desired, obtained;
-    SDL_zero(desired);
-    desired.freq = 22050;
-    desired.format = AUDIO_S16SYS;  // 16-bit signed, system byte order
-    desired.channels = 2;  // Stereo (Amiga uses paired Paula channels)
-    desired.samples = 2048;
-    desired.callback = AudioCallback;
-    desired.userdata = this;
-
-    audioDevice = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
-    if (audioDevice == 0) {
-        LOG_INFO("Failed to open audio device: %s", SDL_GetError());
-        return false;
-    }
-
-    audioSpec = obtained;
-
-    // A safe default so the callback cannot glitch before UpdateEnginePeriod.
+    sampleRate = AudioOutput::SampleRate();
     currentFreqMultiplier = 0.699f;  // 11186 Hz / 16000 Hz
 
-    audioStream = SDL_NewAudioStream(
-        AUDIO_S8, 1, 16000,           // Source: 8-bit signed mono at 16000Hz (our sample rate)
-        obtained.format, obtained.channels, obtained.freq  // Dest: device format
-    );
-
-    if (!audioStream) {
-        LOG_INFO("Failed to create audio stream: %s", SDL_GetError());
-        SDL_CloseAudioDevice(audioDevice);
-        audioDevice = 0;
-        return false;
+    if (sourceId < 0) {
+        sourceId = AudioOutput::AddSource(&EngineSound::MixerFill, this);
+        if (sourceId < 0) {
+            LOG_INFO("EngineSound::Initialize - AddSource failed");
+            return false;
+        }
     }
 
-    LOG_INFO("Engine sound initialized: %zu bytes, device freq=%d, initial mult=%.3f",
-            baseSample.size(), obtained.freq, currentFreqMultiplier);
+    LOG_INFO("Engine sound initialized: %zu bytes, rate=%d, initial mult=%.3f",
+            baseSample.size(), sampleRate, currentFreqMultiplier);
     return true;
 }
 
 void EngineSound::Shutdown() {
     Stop();
-    if (audioStream) {
-        SDL_FreeAudioStream(audioStream);
-        audioStream = nullptr;
-    }
-    if (audioDevice) {
-        SDL_CloseAudioDevice(audioDevice);
-        audioDevice = 0;
+    if (sourceId >= 0) {
+        AudioOutput::RemoveSource(sourceId);
+        sourceId = -1;
     }
 }
 
 void EngineSound::Start() {
-    if (playing || audioDevice == 0) return;
+    if (playing || sourceId < 0) return;
 
     LOG_INFO("EngineSound::Start - freqMult=%.3f", currentFreqMultiplier);
     playing = true;
     samplePositionL = 0.0f;
-    // Both voices run at one period and hold their start offset, so start the right one well into the loop.
     samplePositionR = static_cast<float>(baseSample.size()) * kStereoOffsetFraction;
     filterStateL = 0.0f;
     filterStateR = 0.0f;
-    SDL_PauseAudioDevice(audioDevice, 0);
 }
 
 void EngineSound::Stop() {
-    if (!playing) return;
-
     playing = false;
-    if (audioDevice) {
-        SDL_PauseAudioDevice(audioDevice, 1);
-    }
 }
 
 void EngineSound::UpdateRPM(int16_t rpm) {
     currentRPM = rpm;
     currentFreqMultiplier = RPMToFrequencyMultiplier(rpm);
-    // Racing runs both player voices at one period; only the bay detunes them.
     currentFreqMultiplierR = currentFreqMultiplier;
-    // Normalised against the redline's 28 so the loudest point is the caller's level.
     constexpr float kRedlinePaulaVolume = 28.0f;
     const float v = static_cast<float>(RPMToPaulaVolume(rpm)) / kRedlinePaulaVolume;
     rpmVolumeScale = std::min(1.0f, v);
@@ -118,10 +87,18 @@ void EngineSound::UpdatePeriod(int16_t period, int paulaVolume) {
 
     // Callers pass final periods; the original's +6 is on the volume argument.
     float frequency = 3579545.0f / static_cast<float>(period);
-    constexpr float kRedlinePaulaVolume = 28.0f;
-    rpmVolumeScale = paulaVolume > 0 ? std::min(1.0f, static_cast<float>(paulaVolume) / kRedlinePaulaVolume) : 1.0f;
-    currentFreqMultiplierR = frequency / 16000.0f;
     currentFreqMultiplier = frequency / 16000.0f;
+    currentFreqMultiplierR = currentFreqMultiplier;
+    // paulaVolume 0 keeps full (redline 28); otherwise scale to that.
+    rpmVolumeScale = paulaVolume > 0 ? static_cast<float>(paulaVolume) / 28.0f : 1.0f;
+}
+
+void EngineSound::UpdatePeriodPair(int16_t leftPeriod, int16_t rightPeriod) {
+    if (leftPeriod <= 0 || rightPeriod <= 0) return;
+    currentFreqMultiplier = (3579545.0f / static_cast<float>(leftPeriod)) / 16000.0f;
+    currentFreqMultiplierR = (3579545.0f / static_cast<float>(rightPeriod)) / 16000.0f;
+    // The bay runs at Paula 28, the same level the rev ramp treats as full.
+    rpmVolumeScale = 1.0f;
 }
 
 void EngineSound::SetSample(const std::vector<int8_t>& sampleData) {
@@ -129,42 +106,29 @@ void EngineSound::SetSample(const std::vector<int8_t>& sampleData) {
         return;
     }
     baseSample = sampleData;
-    // Positions may be past the new sample's end.
     samplePositionL = 0.0f;
     samplePositionR = 0.0f;
-}
-
-void EngineSound::UpdatePeriodPair(int16_t leftPeriod, int16_t rightPeriod) {
-    if (leftPeriod <= 0 || rightPeriod <= 0) return;
-    currentFreqMultiplier  = (3579545.0f / static_cast<float>(leftPeriod)) / 16000.0f;
-    currentFreqMultiplierR = (3579545.0f / static_cast<float>(rightPeriod)) / 16000.0f;
-    // The bay runs at Paula 28, the same level the rev ramp treats as full.
-    rpmVolumeScale = 1.0f;
 }
 
 void EngineSound::SetVolume(float volume) {
     currentVolume = std::max(0.0f, std::min(1.0f, volume));
 }
 
-void EngineSound::AudioCallback(void* userdata, Uint8* stream, int len) {
-    EngineSound* engine = static_cast<EngineSound*>(userdata);
-    engine->FillAudioBuffer(stream, len);
-    record_tap::Write("engine", engine->audioSpec.freq, engine->audioSpec.channels, stream, len);
+void EngineSound::MixerFill(void* userdata, int16_t* stereo, int frames) {
+    auto* engine = static_cast<EngineSound*>(userdata);
+    engine->FillAudioBuffer(stereo, frames);
+    record_tap::Write("engine", engine->sampleRate, 2, stereo,
+                      frames * 2 * static_cast<int>(sizeof(int16_t)));
 }
 
-void EngineSound::FillAudioBuffer(Uint8* stream, int len) {
+void EngineSound::FillAudioBuffer(int16_t* stereo, int frames) {
     if (!playing || baseSample.empty()) {
-        SDL_memset(stream, 0, len);
+        std::memset(stereo, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
         return;
     }
 
-    int16_t* output = reinterpret_cast<int16_t*>(stream);
-    const int channels = audioSpec.channels > 0 ? audioSpec.channels : 1;
-    const int numFrames = len / (static_cast<int>(sizeof(int16_t)) * channels);
-
-    // Per voice: equal except in the engine bay, which detunes them into a phasing sweep.
-    const float sampleStepL = currentFreqMultiplier * (16000.0f / audioSpec.freq);
-    const float sampleStepR = currentFreqMultiplierR * (16000.0f / audioSpec.freq);
+    const float sampleStepL = currentFreqMultiplier * (16000.0f / static_cast<float>(sampleRate));
+    const float sampleStepR = currentFreqMultiplierR * (16000.0f / static_cast<float>(sampleRate));
 
     const float sampleCount = static_cast<float>(baseSample.size());
     auto sampleAt = [&](float pos) -> float {
@@ -176,11 +140,10 @@ void EngineSound::FillAudioBuffer(Uint8* stream, int len) {
         return s0 + (s1 - s0) * frac;
     };
 
-    // Expressed in Hz so it holds if the device rate changes.
     const float lowpassAlpha = 1.0f - std::exp(-2.0f * kPi * kLowpassHz /
-                                               static_cast<float>(audioSpec.freq));
+                                               static_cast<float>(sampleRate));
 
-    for (int frame = 0; frame < numFrames; frame++) {
+    for (int frame = 0; frame < frames; frame++) {
         const float leftSample = sampleAt(samplePositionL);
         const float rightSample = sampleAt(samplePositionR);
 
@@ -188,18 +151,8 @@ void EngineSound::FillAudioBuffer(Uint8* stream, int len) {
         filterStateR += lowpassAlpha * (rightSample - filterStateR);
 
         const float gain = 256.0f * currentVolume * rpmVolumeScale;
-        const int16_t left16 = static_cast<int16_t>(filterStateL * gain);
-        const int16_t right16 = static_cast<int16_t>(filterStateR * gain);
-
-        if (channels >= 2) {
-            output[frame * channels + 0] = left16;
-            output[frame * channels + 1] = right16;
-            for (int ch = 2; ch < channels; ch++) {
-                output[frame * channels + ch] = left16;
-            }
-        } else {
-            output[frame] = static_cast<int16_t>((left16 + right16) / 2);
-        }
+        stereo[frame * 2 + 0] = static_cast<int16_t>(filterStateL * gain);
+        stereo[frame * 2 + 1] = static_cast<int16_t>(filterStateR * gain);
 
         samplePositionL += sampleStepL;
         samplePositionR += sampleStepR;
@@ -211,4 +164,3 @@ void EngineSound::FillAudioBuffer(Uint8* stream, int len) {
         }
     }
 }
-

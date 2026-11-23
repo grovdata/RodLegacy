@@ -67,7 +67,6 @@ static void ShutdownSdl() {
         SDL_DestroyWindow(win);
         win = nullptr;
     }
-    Mix_CloseAudio();
     SDL_Quit();
 }
 bool isFullScreen = false;
@@ -505,13 +504,8 @@ int main(int argc, char* argv[]) {
     SDL_RenderSetIntegerScale(renderer, SDL_TRUE);
     if (startFullscreen) video::SetFullscreen(true);
 
-    if (Mix_OpenAudio(22050, MIX_DEFAULT_FORMAT, 2, 4096) == -1) {
-        LOG_INFO("error opening audio: %s\n", Mix_GetError());
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(win);
-        SDL_Quit();
-        return 1;
-    }
+    // Audio device is owned by AudioOutput (opened later). Mix_OpenAudio would
+    // grab exclusive AHI on MorphOS and block every later OpenAudioDevice.
 
     gamepad.OpenFirst();
 

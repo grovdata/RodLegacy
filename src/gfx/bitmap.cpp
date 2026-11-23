@@ -285,7 +285,8 @@ void Bitmap::LoadBitmapFromChunky(const std::vector<SrLibColor>& colors, int wid
         return;
     }
 
-    surface = sdl2::SurfacePtr(SDL_CreateRGBSurface(0, width, height, 32, 0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF));
+    // RGBA32 is endian-safe; hardcoded channel masks are not (MorphOS / BE hosts).
+    surface = sdl2::SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32));
     if (!surface) {
         LOG_ERROR("Could not create SDL surface: %s", SDL_GetError());
         return;

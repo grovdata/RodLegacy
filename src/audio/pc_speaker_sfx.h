@@ -26,7 +26,6 @@ public:
 
     // 0.0 - 1.0, the SFX volume.
     void SetVolume(float v) { volume.store(v); }
-    SDL_AudioDeviceID Device() const { return device; }
 
     void StartEngine();
     void StopEngine();
@@ -52,12 +51,11 @@ public:
     void StopLoop();
 
 private:
-    static void SDLCALL Mix(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
     void Tick();
     bool TickLoop();
-    void Resume();
 
-    SDL_AudioDeviceID device = 0;
+    int sourceId = -1;
     int rate = 44100;
 
     std::atomic<float> volume {0.8F};
@@ -81,7 +79,7 @@ private:
     int vibAmount = 0;
     int vibPhase = 0;
 
-    // Audio thread only, except the effect, which is swapped in under SDL_LockAudioDevice.
+    // Audio thread only, except the effect, which is swapped in under AudioOutput::Lock.
     double tickAcc = 0.0;
     int tickCounter = 3;
     bool squealPhase = false;

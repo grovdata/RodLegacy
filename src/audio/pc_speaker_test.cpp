@@ -1,3 +1,4 @@
+#include "audio/audio_output.h"
 #include "audio/pc_speaker.h"
 #include <exepack/unpack.hpp>
 #include <SDL.h>
@@ -132,6 +133,7 @@ int main(int argc, char* argv[]) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    AudioOutput::Init();
     PCSpeaker spk;
     if (!spk.Init()) {
         fprintf(stderr, "PCSpeaker init failed: %s\n", SDL_GetError());
@@ -250,6 +252,7 @@ int main(int argc, char* argv[]) {
 
     spk.Stop();
     spk.Shutdown();
+    AudioOutput::Shutdown();
     SDL_Quit();
     return 0;
 }

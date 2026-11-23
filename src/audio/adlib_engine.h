@@ -19,7 +19,6 @@ public:
     void Start();
     void Stop();
     bool IsRunning() const { return running; }
-    SDL_AudioDeviceID Device() const { return device; }
 
     // rpm as the sim reports it. Anything outside the range is clamped.
     void SetRpm(int rpm);
@@ -118,14 +117,16 @@ private:
 
     void WritePatch();
     bool Queue(uint8_t reg, uint8_t value);
-    static void SDLCALL Mix(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
+    static void GenOpl(void* userdata, int16_t* stereo, int frames);
 
     struct Pending {
         uint8_t reg;
         uint8_t value;
     };
 
-    SDL_AudioDeviceID device = 0;
+    int sourceId = -1;
+    void* resample = nullptr;          // SDL_AudioStream*
     void* chip = nullptr;              // opl3_chip, hidden so the header stays C++-only
     // A tiny ring the game thread writes and the audio thread drains. Only ever
     // a handful of register writes per update.

@@ -201,6 +201,7 @@ cpp_sources = files(
     'race/bet_acceptance.cpp',
     'debug/debug_overlay.cpp',
     'audio/audio_manager.cpp',
+    'audio/audio_output.cpp',
     'audio/amiga_music.cpp',
     'audio/adlib_engine.cpp',
     'audio/adlib_sfx.cpp',

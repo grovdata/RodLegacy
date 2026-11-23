@@ -10,7 +10,7 @@
 
 #include "audio/c64_sid.h"
 
-// The C64 version's soundtrack: its seq* / wseq.o driver PRGs run on an emulated 6502 + SID, on its own SDL device.
+// The C64 version's soundtrack: its seq* / wseq.o driver PRGs run on an emulated 6502 + SID.
 class C64Music {
 public:
     C64Music() = default;
@@ -54,7 +54,7 @@ public:
 
 private:
     bool BuildInto(const std::string& name, const std::vector<uint8_t>& prg);
-    static void SDLCALL AudioCallback(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
     void Fill(int16_t* out, int frames);
     void Restart();
 
@@ -63,7 +63,7 @@ private:
         std::unique_ptr<c64::Tune> tune;
     };
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
     std::vector<Song> songs_;      // the playlist first, then the win piece
     std::vector<int16_t> mono_;
     int fade_ = -1;                // frames into the fade-out; -1 when not fading
@@ -87,16 +87,14 @@ public:
 
     // 0.0 - 1.0, the SFX volume.
     void SetVolume(float v);
-    SDL_AudioDeviceID Device() const { return device_; }
-
     // Effect song number. seconds > 0 stops it after that long (the held and looping ones need it).
     void Play(int song, double seconds = 0);
     void Stop();
 
 private:
-    static void SDLCALL AudioCallback(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
     c64::Tune tune_;
     std::vector<int16_t> mono_;
     int stopIn_ = -1;              // frames until STOP; -1 when not timed

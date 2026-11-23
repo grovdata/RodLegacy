@@ -80,7 +80,7 @@ public:
     }
 
 private:
-    static void AudioCallback(void* userdata, uint8_t* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
     void FillBuffer(int16_t* buf, int frames);
     void TickISR();
 
@@ -101,5 +101,5 @@ private:
     std::atomic<bool> do_play_ {false};
     std::atomic<bool> looped_  {false};
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
 };

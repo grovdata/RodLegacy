@@ -302,6 +302,35 @@ void AssetManager::InitStockPalettes() {
 }
 
 void AssetManager::InitAudio(bool muteAudio) {
+    // SR.EXE palettes (intro etc.) need the unpacked image even with audio muted.
+    auto loadSrExe = [&]() {
+        if (!dosSrExeUnpacked_vec.empty()) return;
+        byte_vector srExePacked;
+        const fs::path srExePath = gameBasePath / "SR.EXE";
+        const fs::path sr1pcZipPath = gameBasePath / "sr1pc.zip";
+        if (fs::exists(srExePath)) {
+            std::ifstream f(srExePath, std::ios::binary | std::ios::ate);
+            if (f) {
+                auto sz = f.tellg();
+                f.seekg(0);
+                srExePacked.resize(static_cast<size_t>(sz));
+                if (!f.read(reinterpret_cast<char*>(srExePacked.data()), sz))
+                    srExePacked.clear();
+            }
+        } else if (fs::exists(sr1pcZipPath)) {
+            srExePacked = ZipExtractToMemory(sr1pcZipPath, "SR1/SR.EXE");
+        }
+        if (srExePacked.empty()) return;
+        exepack::UnpackExeResult unpacked =
+            exepack::unpack_exepack_to_exe_bytes(srExePacked.data(), srExePacked.size());
+        if (!unpacked.ok()) {
+            LOG_WARN("EXEPACK unpack of SR.EXE failed: %s", unpacked.error.c_str());
+            return;
+        }
+        dosSrExeUnpacked_vec = std::move(unpacked.exe_bytes);
+    };
+    loadSrExe();
+
     if (muteAudio) {
         LOG_INFO("Audio system disabled (muted)");
         return;
@@ -314,7 +343,7 @@ void AssetManager::InitAudio(bool muteAudio) {
 
     const byte_vector& disk1 = Files(game).disk1Adf;
     if (!audioManager->Initialize(disk1.data(), disk1.size())) {
-        LOG_INFO("Warning: Audio initialization failed, continuing without audio");
+        LOG_WARN("Audio initialization failed, continuing without audio");
         delete audioManager;
         audioManager = nullptr;
     } else {
@@ -324,10 +353,16 @@ void AssetManager::InitAudio(bool muteAudio) {
             audioManager->InitAmigaMusic(disk1.data(), disk1.size(), game == SrGame::SR2);
         }
 
-        byte_vector srExePacked;
-        fs::path srExePath    = gameBasePath / "SR.EXE";
-        fs::path sr1pcZipPath = gameBasePath / "sr1pc.zip";
+        if (!dosSrExeUnpacked_vec.empty()) {
+            audioManager->InitPCSpeakerFromExeBytes(dosSrExeUnpacked_vec.data(),
+                                                    dosSrExeUnpacked_vec.size());
+            LOG_INFO("PC speaker music loaded from SR.EXE");
+        } else {
+            LOG_INFO("No SR.EXE or sr1pc.zip found, no PC speaker music");
+        }
 
+        byte_vector srExePacked;
+        const fs::path srExePath = gameBasePath / "SR.EXE";
         if (fs::exists(srExePath)) {
             std::ifstream f(srExePath, std::ios::binary | std::ios::ate);
             if (f) {
@@ -337,26 +372,6 @@ void AssetManager::InitAudio(bool muteAudio) {
                 if (!f.read(reinterpret_cast<char*>(srExePacked.data()), sz))
                     srExePacked.clear();
             }
-        } else if (fs::exists(sr1pcZipPath)) {
-            srExePacked = ZipExtractToMemory(sr1pcZipPath, "SR1/SR.EXE");
-            if (srExePacked.empty())
-                LOG_INFO("sr1pc.zip found but SR1/SR.EXE not inside, no PC speaker music");
-        }
-
-        if (!srExePacked.empty()) {
-            exepack::UnpackExeResult unpacked =
-                exepack::unpack_exepack_to_exe_bytes(srExePacked.data(), srExePacked.size());
-            if (!unpacked.ok()) {
-                LOG_INFO("EXEPACK unpack of SR.EXE failed: %s", unpacked.error.c_str());
-            } else {
-                dosSrExeUnpacked_vec = std::move(unpacked.exe_bytes);
-                audioManager->InitPCSpeakerFromExeBytes(dosSrExeUnpacked_vec.data(),
-                                                        dosSrExeUnpacked_vec.size());
-                LOG_INFO("PC speaker music loaded from %s",
-                         fs::exists(srExePath) ? "SR.EXE" : "sr1pc.zip");
-            }
-        } else if (!fs::exists(srExePath) && !fs::exists(sr1pcZipPath)) {
-            LOG_INFO("No SR.EXE or sr1pc.zip found, no PC speaker music");
         }
 
         // Street Rod 2's own speaker loops, from its SR.EXE: in sr2pc.zip, or loose if that SR.EXE is SR2's.

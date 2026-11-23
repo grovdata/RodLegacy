@@ -1,4 +1,5 @@
 #include "audio/amiga_music.h"
+#include "audio/audio_output.h"
 #include "audio/record_tap.h"
 #include "core/utils.h"
 
@@ -30,33 +31,23 @@ AmigaMusic::~AmigaMusic() {
 }
 
 bool AmigaMusic::Init(int sample_rate) {
-    sample_rate_ = sample_rate;
-
-    SDL_AudioSpec want {};
-    SDL_AudioSpec have {};
-    want.freq = sample_rate_;
-    want.format = AUDIO_S16SYS;
-    want.channels = 1;
-    want.samples = 1024;
-    want.callback = AudioCallback;
-    want.userdata = this;
-
-    device_ = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!device_) {
-        return false;
+    if (!AudioOutput::Ready()) return false;
+    (void)sample_rate;
+    // Must match the shared device; argument kept for call-site compatibility.
+    sample_rate_ = AudioOutput::SampleRate();
+    if (sourceId_ < 0) {
+        sourceId_ = AudioOutput::AddSource(&AmigaMusic::MixerFill, this);
+        if (sourceId_ < 0) return false;
     }
-    sample_rate_ = have.freq;
-    SDL_PauseAudioDevice(device_, 0);
     return true;
 }
 
 void AmigaMusic::Shutdown() {
     playing_.store(false);
     loaded_.store(false);
-    if (device_) {
-        SDL_PauseAudioDevice(device_, 1);
-        SDL_CloseAudioDevice(device_);
-        device_ = 0;
+    if (sourceId_ >= 0) {
+        AudioOutput::RemoveSource(sourceId_);
+        sourceId_ = -1;
     }
 }
 
@@ -89,7 +80,7 @@ bool AmigaMusic::Load(const uint8_t* note_data, size_t note_size,
     if (!ParseInstruments(new_ins, sr2, new_instruments)) return false;
     if (!ParseEnvelopes(new_env, new_envelopes)) return false;
 
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     note_bytes_ = std::move(new_note);
     instruments_ = std::move(new_instruments);
     envelopes_ = std::move(new_envelopes);
@@ -100,22 +91,22 @@ bool AmigaMusic::Load(const uint8_t* note_data, size_t note_size,
     wave_bank_[0] = std::move(new_wave0);
 
     loaded_.store(ResetState());
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
     return loaded_.load();
 }
 
 void AmigaMusic::Play() {
     if (!loaded_.load()) return;
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     ResetState();
     playing_.store(true);
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void AmigaMusic::PlayArrangement(int index, int ciaPeriod,
                                  const int* channelInstruments, const int* channelVolumes) {
     if (!loaded_.load()) return;
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     if (ResetState() && index >= 0 && index < static_cast<int>(patterns_.size())) {
         arrangement_index_ = index;
         cia_timer_period_ = std::clamp(ciaPeriod, 1000, 65535);
@@ -132,27 +123,27 @@ void AmigaMusic::PlayArrangement(int index, int ciaPeriod,
         }
         playing_.store(true);
     }
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void AmigaMusic::PlayEffectNote(int channel, int instrument, int period, int volume) {
     if (!loaded_.load() || channel < 0 || channel >= 4) return;
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     ChannelState& c = channel_[channel];
     c.instrument = instrument;
     c.note_volume = std::clamp(volume, 0, 64);
     StartSample(channel, period, kIdleMasterVolume);
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void AmigaMusic::Stop() {
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     playing_.store(false);
     paused_.store(false);
     for (ChannelState& c : channel_) {
         c.sample_active = false;
     }
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void AmigaMusic::Pause() {
@@ -172,11 +163,15 @@ void AmigaMusic::SetVolume(float volume) {
     volume_scale_.store(volume);
 }
 
-void AmigaMusic::AudioCallback(void* userdata, uint8_t* stream, int len) {
+void AmigaMusic::MixerFill(void* userdata, int16_t* stereo, int frames) {
     auto* self = static_cast<AmigaMusic*>(userdata);
-    int frames = len / static_cast<int>(sizeof(int16_t));
-    self->FillBuffer(reinterpret_cast<int16_t*>(stream), frames);
-    record_tap::Write("amiga_music", self->sample_rate_, 1, stream, len);
+    std::vector<int16_t> mono(static_cast<size_t>(frames));
+    self->FillBuffer(mono.data(), frames);
+    for (int i = 0; i < frames; ++i) {
+        stereo[i * 2] = stereo[i * 2 + 1] = mono[static_cast<size_t>(i)];
+    }
+    record_tap::Write("amiga_music", self->sample_rate_, 2, stereo,
+                      frames * 2 * static_cast<int>(sizeof(int16_t)));
 }
 
 void AmigaMusic::FillBuffer(int16_t* buffer, int frames) {

@@ -17,8 +17,6 @@ public:
 
     bool Init(const std::vector<uint8_t>& seqgar1);
     void Shutdown();
-    SDL_AudioDeviceID Device() const { return device_; }
-
     // 0.0 - 1.0, the SFX volume.
     void SetVolume(float v);
 
@@ -53,10 +51,11 @@ public:
     }
 
 private:
-    static void SDLCALL AudioCallback(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
     c64::Tune tune_;
     std::vector<int16_t> mono_;
     std::atomic<int> volume_ {0};
+    std::atomic<bool> active_ {false};
 };

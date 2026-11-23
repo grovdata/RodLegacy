@@ -1,11 +1,13 @@
 #include "audio/adlib_engine.h"
 #include "audio/record_tap.h"
 #include "audio/adlib_music.h"
+#include "audio/audio_output.h"
 
 #include "core/log.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <new>
 
 extern "C" {
@@ -39,8 +41,11 @@ constexpr RegValue kPatch[] = {
 AdlibEngine::~AdlibEngine() { Shutdown(); }
 
 bool AdlibEngine::Initialize() {
-    if (device != 0) {
+    if (sourceId >= 0) {
         return true;
+    }
+    if (!AudioOutput::Ready()) {
+        return false;
     }
     auto* c = new (std::nothrow) opl3_chip{};
     if (c == nullptr) {
@@ -49,17 +54,8 @@ bool AdlibEngine::Initialize() {
     chip = c;
     OPL3_Reset(c, kSampleRate);
 
-    SDL_AudioSpec want{};
-    want.freq = kSampleRate;
-    want.format = AUDIO_S16SYS;
-    want.channels = 2;
-    want.samples = 512;
-    want.callback = &AdlibEngine::Mix;
-    want.userdata = this;
-    SDL_AudioSpec got{};
-    device = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
-    if (device == 0) {
-        LOG_ERROR("AdlibEngine: SDL_OpenAudioDevice failed: %s", SDL_GetError());
+    sourceId = AudioOutput::AddSource(&AdlibEngine::MixerFill, this);
+    if (sourceId < 0) {
         delete c;
         chip = nullptr;
         return false;
@@ -69,9 +65,13 @@ bool AdlibEngine::Initialize() {
 }
 
 void AdlibEngine::Shutdown() {
-    if (device != 0) {
-        SDL_CloseAudioDevice(device);
-        device = 0;
+    if (sourceId >= 0) {
+        AudioOutput::RemoveSource(sourceId);
+        sourceId = -1;
+    }
+    if (resample) {
+        SDL_FreeAudioStream(static_cast<SDL_AudioStream*>(resample));
+        resample = nullptr;
     }
     delete static_cast<opl3_chip*>(chip);
     chip = nullptr;
@@ -97,7 +97,7 @@ bool AdlibEngine::Queue(uint8_t reg, uint8_t value) {
 }
 
 void AdlibEngine::Start() {
-    if (device == 0) {
+    if (sourceId < 0) {
         return;
     }
     running = true;
@@ -105,16 +105,14 @@ void AdlibEngine::Start() {
     // Stop() keys the voice off, so nothing may be assumed still set.
     lastA = lastB = lastLevel = 0xff;
     SetRpm(lastRpm);
-    SDL_PauseAudioDevice(device, 0);
 }
 
 void AdlibEngine::Stop() {
-    if (device == 0) {
+    if (sourceId < 0) {
         return;
     }
     Queue(0xb0 + kVoice, 0);   // key off, the original's OplNoteOff
     running = false;
-    SDL_PauseAudioDevice(device, 1);
 }
 
 void AdlibEngine::Apply(double hz, int volume) {
@@ -140,7 +138,7 @@ void AdlibEngine::Apply(double hz, int volume) {
 void AdlibEngine::SetRpm(int rpm) {
     lastRpm = rpm;      // before the guard, so a pre-Initialize rpm is not lost
     sceneHz = 0.0;
-    if (device == 0) {
+    if (sourceId < 0) {
         return;
     }
     Apply(HzForRpm(rpm == kRpmLimiter ? kRpmMax : rpm), VolumeForRpm(rpm, mufflerRemoved));
@@ -148,7 +146,7 @@ void AdlibEngine::SetRpm(int rpm) {
 
 void AdlibEngine::SetSceneTone(int tone) {
     sceneHz = HzForSceneTone(tone);
-    if (device == 0) {
+    if (sourceId < 0) {
         return;
     }
     // SR2's driving handler holds the car animations at one of two levels, no ramp.
@@ -160,9 +158,9 @@ void AdlibEngine::SetMufflerRemoved(bool removed) {
         return;
     }
     mufflerRemoved = removed;
-    if (device != 0 && running && sceneHz == 0.0) {
+    if (sourceId >= 0 && running && sceneHz == 0.0) {
         SetRpm(lastRpm);   // take effect now rather than at the next rev change
-    } else if (device != 0 && running) {
+    } else if (sourceId >= 0 && running) {
         Apply(sceneHz, removed ? kVolumeMax : kVolumeMuffledIdle);
     }
 }
@@ -171,13 +169,11 @@ void AdlibEngine::SetVolume(float v) {
     volume.store(VolumeScale(v), std::memory_order_relaxed);
 }
 
-void SDLCALL AdlibEngine::Mix(void* userdata, Uint8* stream, int len) {
+void AdlibEngine::GenOpl(void* userdata, int16_t* stereo, int frames) {
     auto* self = static_cast<AdlibEngine*>(userdata);
     auto* c = static_cast<opl3_chip*>(self->chip);
-    auto* out = reinterpret_cast<int16_t*>(stream);
-    const int frames = len / (2 * static_cast<int>(sizeof(int16_t)));
     if (c == nullptr) {
-        SDL_memset(stream, 0, static_cast<size_t>(len));
+        std::memset(stereo, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
         return;
     }
     // Drain whatever the game thread queued, then fill the buffer.
@@ -193,8 +189,19 @@ void SDLCALL AdlibEngine::Mix(void* userdata, Uint8* stream, int len) {
     for (int i = 0; i < frames; ++i) {
         int16_t s[2] = {0, 0};
         OPL3_Generate(c, s);
-        out[i * 2] = AdlibMusic::Scale(s[0], vol);
-        out[i * 2 + 1] = AdlibMusic::Scale(s[1], vol);
+        stereo[i * 2] = AdlibMusic::Scale(s[0], vol);
+        stereo[i * 2 + 1] = AdlibMusic::Scale(s[1], vol);
     }
-    record_tap::Write("adlib_engine", kSampleRate, 2, stream, len);
+}
+
+void AdlibEngine::MixerFill(void* userdata, int16_t* stereo, int frames) {
+    auto* self = static_cast<AdlibEngine*>(userdata);
+    if (!self->running) {
+        std::memset(stereo, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
+        return;
+    }
+    AudioOutput::ResamplePull(&self->resample, kSampleRate, &AdlibEngine::GenOpl, self,
+                              stereo, frames);
+    record_tap::Write("adlib_engine", AudioOutput::SampleRate(), 2, stereo,
+                      frames * 2 * static_cast<int>(sizeof(int16_t)));
 }

@@ -9,8 +9,7 @@
 
 #include "audio/sr2_mus.h"
 
-// Street Rod 2's DOS soundtrack: MSR.SND instruments driving a .MUS event stream on Nuked-OPL3, on its own SDL
-// device.
+// Street Rod 2's DOS soundtrack: MSR.SND instruments driving a .MUS event stream on Nuked-OPL3.
 class AdlibMusic {
 public:
     AdlibMusic() = default;
@@ -68,7 +67,8 @@ public:
 
 private:
     bool BuildInto(const std::string& name, const uint8_t* data, size_t size);
-    static void SDLCALL AudioCallback(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
+    static void GenOpl(void* userdata, int16_t* stereo, int frames);
     void Fill(int16_t* out, int frames);
     void Rewind();
 
@@ -78,7 +78,8 @@ private:
         uint32_t length = 0;      // samples, including the decay tail
     };
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
+    void* resample_ = nullptr;    // SDL_AudioStream*
     void* chip_ = nullptr;        // opl3_chip, hidden so the header stays C++-only
     std::vector<sr2mus::Patch> patches_;
     std::vector<Song> songs_;      // the playlist first, then the win piece

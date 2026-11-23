@@ -1,4 +1,5 @@
 #include "audio/pc_speaker_sfx.h"
+#include "audio/audio_output.h"
 #include "audio/record_tap.h"
 
 #include "core/log.h"
@@ -20,38 +21,22 @@ constexpr double kPi = 3.14159265358979323846;
 PcSpeakerSfx::~PcSpeakerSfx() { Shutdown(); }
 
 bool PcSpeakerSfx::Initialize() {
-    if (device != 0) return true;
-    SDL_AudioSpec want{};
-    want.freq = 44100;
-    want.format = AUDIO_S16SYS;
-    want.channels = 2;
-    want.samples = 512;
-    want.callback = &PcSpeakerSfx::Mix;
-    want.userdata = this;
-    SDL_AudioSpec got{};
-    device = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
-    if (device == 0) {
-        LOG_ERROR("PcSpeakerSfx: SDL_OpenAudioDevice failed: %s", SDL_GetError());
-        return false;
-    }
-    rate = got.freq;
-    return true;
+    if (sourceId >= 0) return true;
+    if (!AudioOutput::Ready()) return false;
+    rate = AudioOutput::SampleRate();
+    sourceId = AudioOutput::AddSource(&PcSpeakerSfx::MixerFill, this);
+    return sourceId >= 0;
 }
 
 void PcSpeakerSfx::Shutdown() {
-    if (device != 0) {
-        SDL_CloseAudioDevice(device);
-        device = 0;
+    if (sourceId >= 0) {
+        AudioOutput::RemoveSource(sourceId);
+        sourceId = -1;
     }
-}
-
-void PcSpeakerSfx::Resume() {
-    if (device != 0) SDL_PauseAudioDevice(device, 0);
 }
 
 void PcSpeakerSfx::StartEngine() {
     engineOn.store(true);
-    Resume();
 }
 
 void PcSpeakerSfx::StopEngine() {
@@ -64,7 +49,6 @@ void PcSpeakerSfx::PlayLoop(pcspk::Loop loop, double seconds) {
     if (i >= loops.size() || loops[i].events.empty()) return;
     loopUntil.store(seconds > 0 ? sampleClock.load() + static_cast<int64_t>(seconds * rate) : INT64_MAX);
     loopWanted.store(static_cast<int>(i));
-    Resume();
 }
 
 void PcSpeakerSfx::StopLoop() {
@@ -107,30 +91,26 @@ bool PcSpeakerSfx::TickLoop() {
 
 void PcSpeakerSfx::SetTuneTone(uint16_t divisor) {
     tuneDivisor.store(divisor);
-    if (divisor != 0) Resume();
 }
 
 void PcSpeakerSfx::SirenFor(double seconds) {
     sirenUntil.store(sampleClock.load() + static_cast<int64_t>(seconds * rate));
-    Resume();
 }
 
 void PcSpeakerSfx::SquealFor(double seconds) {
     squealUntil.store(sampleClock.load() + static_cast<int64_t>(seconds * rate));
-    Resume();
 }
 
 void PcSpeakerSfx::Play(pcspk::Effect fx) {
-    if (device == 0) return;
+    if (sourceId < 0) return;
     std::vector<pcspk::Segment> segs = pcspk::BuildEffect(fx, [](int n) {
         return n > 0 ? std::uniform_int_distribution<int>(0, n - 1)(RandomEngine()) : 0;
     });
-    SDL_LockAudioDevice(device);
+    AudioOutput::Lock();
     effect = std::move(segs);
     effectAt = 0;
     effectLeftUs = effect.empty() ? 0.0 : effect[0].us;
-    SDL_UnlockAudioDevice(device);
-    Resume();
+    AudioOutput::Unlock();
 }
 
 // The driving handler's schedule: the BIOS tick is silent, the engine note goes on one tick of the other three and
@@ -177,10 +157,8 @@ void PcSpeakerSfx::Tick() {
     }
 }
 
-void SDLCALL PcSpeakerSfx::Mix(void* userdata, Uint8* stream, int len) {
+void PcSpeakerSfx::MixerFill(void* userdata, int16_t* out, int frames) {
     auto* self = static_cast<PcSpeakerSfx*>(userdata);
-    auto* out = reinterpret_cast<int16_t*>(stream);
-    const int frames = len / (2 * static_cast<int>(sizeof(int16_t)));
     const double usPerSample = 1e6 / self->rate;
     const double tickStep = pcspk::kTickHz / self->rate;
     const double dcR = std::exp(-2.0 * kPi * kDcCutoffHz / self->rate);
@@ -223,5 +201,5 @@ void SDLCALL PcSpeakerSfx::Mix(void* userdata, Uint8* stream, int len) {
         out[i * 2] = out[i * 2 + 1] = static_cast<int16_t>(v);
         self->sampleClock.fetch_add(1, std::memory_order_relaxed);
     }
-    record_tap::Write("pc_speaker_sfx", self->rate, 2, stream, len);
+    record_tap::Write("pc_speaker_sfx", self->rate, 2, out, frames * 2 * static_cast<int>(sizeof(int16_t)));
 }

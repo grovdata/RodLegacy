@@ -1,5 +1,6 @@
 #include "scenes/intro.h"
 
+#include "core/log.h"
 #include "core/state.h"
 #include "parsers/libp.h"
 
@@ -19,13 +20,28 @@ void Intro::Init(bool debugMode) {
     Scene::Init(debugMode);
 
     if (SrLibDosSr1()) {
-        // The game palette and the credits'.
+        // The game palette and the credits'. Empty EXE reads yield an all-black
+        // palette and a blank intro; fall back to the identity EGA mapping.
         AssetManager& assets = state.GetAssets();
-        const Palette game = DosPaletteFromRegisters(assets.ReadDosExe(AssetManager::kDosDgroup, 0x0440, 16));
-        const Palette credits = DosPaletteFromRegisters(assets.ReadDosExe(AssetManager::kDosDgroup, 0x02D4, 16));
+        const auto gameRegs = assets.ReadDosExe(AssetManager::kDosDgroup, 0x0440, 16);
+        const auto creditRegs = assets.ReadDosExe(AssetManager::kDosDgroup, 0x02D4, 16);
+        const Palette identity = DosPaletteFromRegisters(
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
+        if (gameRegs.size() < 16) {
+            LOG_WARN("Intro: DOS game palette missing from SR.EXE, using identity");
+        }
+        if (creditRegs.size() < 16) {
+            LOG_WARN("Intro: DOS credits palette missing from SR.EXE, using identity");
+        }
+        const Palette game = gameRegs.size() >= 16 ? DosPaletteFromRegisters(gameRegs) : identity;
+        const Palette credits = creditRegs.size() >= 16 ? DosPaletteFromRegisters(creditRegs) : identity;
         dosPics[0] = assets.DecodeDosLib1(DOS_LIB1_CALIFORNIA_DREAMS_LOGO, &game);
         dosPics[1] = assets.DecodeDosLib1(DOS_LIB1_TITLE_SCREEN, &game);
         dosPics[2] = assets.DecodeDosLib1(DOS_LIB1_CALIFORNIA_DREAMS_NUMBER_PLATE, &credits);
+        if (!dosPics[0] || !dosPics[1] || !dosPics[2]) {
+            LOG_WARN("Intro: DOS LIB1 decode failed (logo=%d title=%d plate=%d)",
+                     dosPics[0] != nullptr, dosPics[1] != nullptr, dosPics[2] != nullptr);
+        }
         return;
     }
     if (SrLibDosSr2()) {

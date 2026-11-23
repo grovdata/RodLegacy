@@ -23,7 +23,6 @@ public:
 
     // 0.0 - 1.0, the SFX volume.
     void SetVolume(float v);
-    SDL_AudioDeviceID Device() const { return device; }
 
     // seconds <= 0: until Stop.
     void Play(adlibfx::Sound sound, double seconds = 0);
@@ -35,13 +34,15 @@ public:
     void StopTuneDrones();
 
 private:
-    static void SDLCALL Mix(void* userdata, Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
+    static void GenOpl(void* userdata, int16_t* stereo, int frames);
     void Queue(std::vector<sr2mus::RegWrite> writes);
 
-    SDL_AudioDeviceID device = 0;
+    int sourceId = -1;
+    void* resample = nullptr;  // SDL_AudioStream*
     void* chip = nullptr;
     std::vector<sr2mus::Patch> patches;
     std::atomic<uint32_t> sample {0};
     std::atomic<int> volume {0};
-    std::vector<sr2mus::RegWrite> pending;   // absolute samples, sorted; under SDL_LockAudioDevice
+    std::vector<sr2mus::RegWrite> pending;   // absolute samples, sorted; under AudioOutput::Lock
 };

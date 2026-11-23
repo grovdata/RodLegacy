@@ -11,9 +11,7 @@ namespace {
 constexpr std::uint16_t kExepackSignature = 0x4252; // "RB"
 
 std::uint16_t read_le16(const std::uint8_t* p) {
-    std::uint16_t v;
-    std::memcpy(&v, p, 2);
-    return v;
+    return static_cast<std::uint16_t>(p[0] | (static_cast<std::uint16_t>(p[1]) << 8));
 }
 
 std::size_t paras(std::size_t n) {

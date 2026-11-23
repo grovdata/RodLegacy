@@ -43,7 +43,6 @@ public:
     void SetVolume(float volume);
 
     bool IsPlaying() const { return playing; }
-    SDL_AudioDeviceID Device() const { return audioDevice; }
 
     // Racing drone: period = 640 - rpm/32, volume = (rpm+14)/256 + 6.
     // At 5500 rpm the base drops by 60 in one step, a ~2.4 semitone jump: the "about to let go" warning,
@@ -88,9 +87,8 @@ public:
     }
 
 private:
-    SDL_AudioDeviceID audioDevice = 0;
-    SDL_AudioStream* audioStream = nullptr;
-    SDL_AudioSpec audioSpec;
+    int sourceId = -1;
+    int sampleRate = 44100;
     std::vector<int8_t> baseSample;
 
     bool playing = false;
@@ -105,7 +103,6 @@ private:
     float filterStateL = 0.0f;
     float filterStateR = 0.0f;
 
-    static void AudioCallback(void* userdata, Uint8* stream, int len);
-
-    void FillAudioBuffer(Uint8* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
+    void FillAudioBuffer(int16_t* stereo, int frames);
 };

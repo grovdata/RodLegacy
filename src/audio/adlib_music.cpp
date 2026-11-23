@@ -1,8 +1,10 @@
 #include "audio/adlib_music.h"
+#include "audio/audio_output.h"
 #include "audio/record_tap.h"
 
 #include "core/log.h"
 
+#include <cstring>
 #include <new>
 
 extern "C" {
@@ -19,8 +21,11 @@ constexpr uint32_t kTail = sr2mus::kOplRate;    // a second of decay before the 
 AdlibMusic::~AdlibMusic() { Shutdown(); }
 
 bool AdlibMusic::Init() {
-    if (device_ != 0) {
+    if (sourceId_ >= 0) {
         return true;
+    }
+    if (!AudioOutput::Ready()) {
+        return false;
     }
     auto* c = new (std::nothrow) opl3_chip{};
     if (c == nullptr) {
@@ -28,18 +33,8 @@ bool AdlibMusic::Init() {
     }
     chip_ = c;
     OPL3_Reset(c, kSampleRate);
-
-    SDL_AudioSpec want{};
-    want.freq = kSampleRate;
-    want.format = AUDIO_S16SYS;
-    want.channels = 2;
-    want.samples = 1024;
-    want.callback = &AdlibMusic::AudioCallback;
-    want.userdata = this;
-    SDL_AudioSpec got{};
-    device_ = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
-    if (device_ == 0) {
-        LOG_ERROR("AdlibMusic: SDL_OpenAudioDevice failed: %s", SDL_GetError());
+    sourceId_ = AudioOutput::AddSource(&AdlibMusic::MixerFill, this);
+    if (sourceId_ < 0) {
         delete c;
         chip_ = nullptr;
         return false;
@@ -48,9 +43,13 @@ bool AdlibMusic::Init() {
 }
 
 void AdlibMusic::Shutdown() {
-    if (device_ != 0) {
-        SDL_CloseAudioDevice(device_);
-        device_ = 0;
+    if (sourceId_ >= 0) {
+        AudioOutput::RemoveSource(sourceId_);
+        sourceId_ = -1;
+    }
+    if (resample_) {
+        SDL_FreeAudioStream(static_cast<SDL_AudioStream*>(resample_));
+        resample_ = nullptr;
     }
     delete static_cast<opl3_chip*>(chip_);
     chip_ = nullptr;
@@ -110,16 +109,15 @@ bool AdlibMusic::BuildInto(const std::string& name, const uint8_t* data, size_t 
 
 // The win piece plays once. UpdateMusic's loop check then moves back into the playlist.
 void AdlibMusic::PlayVictorySong() {
-    if (device_ == 0 || victory_ < 0) {
+    if (sourceId_ < 0 || victory_ < 0) {
         return;
     }
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     current_ = victory_;
     Rewind();
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
     playing_ = true;
     paused_ = false;
-    SDL_PauseAudioDevice(device_, 0);
 }
 
 std::string AdlibMusic::CurrentSongName() const {
@@ -143,53 +141,49 @@ void AdlibMusic::SetSong(int index) {
     }
     const int n = playlist_;
     index = ((index % n) + n) % n;
-    if (device_ != 0) SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     current_ = index;
     Rewind();
-    if (device_ != 0) SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
 }
 
 void AdlibMusic::Play() {
-    if (device_ == 0 || songs_.empty()) {
+    if (sourceId_ < 0 || songs_.empty()) {
         return;
     }
     if (current_ >= playlist_ && playlist_ > 0) {
         current_ = 0;      // leave the win piece; Play only starts the playlist
     }
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     Rewind();
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
     playing_ = true;
     paused_ = false;
-    SDL_PauseAudioDevice(device_, 0);
 }
 
 void AdlibMusic::Stop() {
-    if (device_ == 0) {
+    if (sourceId_ < 0) {
         return;
     }
-    SDL_PauseAudioDevice(device_, 1);
-    SDL_LockAudioDevice(device_);
+    AudioOutput::Lock();
     Rewind();
-    SDL_UnlockAudioDevice(device_);
+    AudioOutput::Unlock();
     playing_ = false;
     paused_ = false;
 }
 
 void AdlibMusic::Pause() {
-    if (device_ == 0 || !playing_ || paused_) {
+    if (sourceId_ < 0 || !playing_ || paused_) {
         return;
     }
     paused_ = true;
-    SDL_PauseAudioDevice(device_, 1);
 }
 
 void AdlibMusic::Resume() {
-    if (device_ == 0 || !playing_ || !paused_) {
+    if (sourceId_ < 0 || !playing_ || !paused_) {
         return;
     }
     paused_ = false;
-    SDL_PauseAudioDevice(device_, 0);
 }
 
 void AdlibMusic::SetVolume(float v) {
@@ -218,14 +212,21 @@ void AdlibMusic::Fill(int16_t* out, int frames) {
     }
 }
 
-void SDLCALL AdlibMusic::AudioCallback(void* userdata, Uint8* stream, int len) {
+void AdlibMusic::GenOpl(void* userdata, int16_t* stereo, int frames) {
     auto* self = static_cast<AdlibMusic*>(userdata);
-    const int frames = len / (2 * static_cast<int>(sizeof(int16_t)));
     if (self->chip_ == nullptr || self->songs_.empty() ||
-        self->current_ >= static_cast<int>(self->songs_.size())) {
-        SDL_memset(stream, 0, static_cast<size_t>(len));
-    } else {
-        self->Fill(reinterpret_cast<int16_t*>(stream), frames);
+        self->current_ >= static_cast<int>(self->songs_.size()) ||
+        !self->playing_ || self->paused_) {
+        std::memset(stereo, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
+        return;
     }
-    record_tap::Write("adlib_music", kSampleRate, 2, stream, len);
+    self->Fill(stereo, frames);
+}
+
+void AdlibMusic::MixerFill(void* userdata, int16_t* stereo, int frames) {
+    auto* self = static_cast<AdlibMusic*>(userdata);
+    AudioOutput::ResamplePull(&self->resample_, kSampleRate, &AdlibMusic::GenOpl, self,
+                              stereo, frames);
+    record_tap::Write("adlib_music", AudioOutput::SampleRate(), 2, stereo,
+                      frames * 2 * static_cast<int>(sizeof(int16_t)));
 }

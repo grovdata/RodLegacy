@@ -60,6 +60,7 @@ executable('rodlegacy',
 if host_machine.system() != 'morphos'
     executable('pc_speaker_test',
         sources: [
+            'src/audio/audio_output.cpp',
             'src/audio/pc_speaker.cpp',
             'src/audio/pc_speaker_test.cpp',
         ],

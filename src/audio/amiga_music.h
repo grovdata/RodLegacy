@@ -80,7 +80,7 @@ private:
         std::array<int16_t, 5> loop_counter = {};
     };
 
-    static void AudioCallback(void* userdata, uint8_t* stream, int len);
+    static void MixerFill(void* userdata, int16_t* stereo, int frames);
     void FillBuffer(int16_t* buffer, int frames);
     void EnvelopeTick();
     void MusicTick();
@@ -121,5 +121,5 @@ private:
     std::atomic<bool> paused_ {false};
     std::atomic<float> volume_scale_ {0.8f};
 
-    SDL_AudioDeviceID device_ = 0;
+    int sourceId_ = -1;
 };

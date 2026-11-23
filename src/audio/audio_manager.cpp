@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "audio/audio_manager.h"
+#include "audio/audio_output.h"
 #include "audio/record_tap.h"
 
 #include "audio/adlib_engine.h"
@@ -38,11 +39,8 @@ AudioManager::~AudioManager() {
 bool AudioManager::Initialize(const uint8_t* disk1AdfData, size_t disk1AdfSize) {
     LOG_INFO("AudioManager: Initializing...");
 
-    if (SDL_WasInit(SDL_INIT_AUDIO) == 0) {
-        if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
-            LOG_INFO("Failed to initialize SDL audio: %s", SDL_GetError());
-            return false;
-        }
+    if (!AudioOutput::Init()) {
+        LOG_WARN("AudioManager: shared audio output unavailable (see AudioOutput warnings above)");
     }
 
     if (disk1AdfData && disk1AdfSize > 0) {
@@ -80,22 +78,6 @@ bool AudioManager::Initialize(const uint8_t* disk1AdfData, size_t disk1AdfSize) 
         engineSound.reset();
     }
 
-    SDL_AudioSpec desired, obtained;
-    SDL_zero(desired);
-    desired.freq = 22050;
-    desired.format = AUDIO_S16SYS;  // 16-bit signed
-    desired.channels = 2;  // Stereo
-    desired.samples = 4096;
-    desired.callback = nullptr;  // Use queue mode for one-shots
-
-    audioDevice = SDL_OpenAudioDevice(nullptr, 0, &desired, &obtained, 0);
-    if (audioDevice == 0) {
-        LOG_INFO("Warning: Failed to open audio device for one-shots: %s", SDL_GetError());
-    } else {
-        LOG_INFO("AudioManager: One-shot audio device opened successfully");
-        SDL_PauseAudioDevice(audioDevice, 0);
-    }
-
     LOG_INFO("AudioManager: Loaded %zu audio samples", samples.size());
     return true;  // True even without samples: the engine sound may still work.
 }
@@ -130,10 +112,13 @@ void AudioManager::Shutdown() {
         engineSound.reset();
     }
 
-    if (audioDevice) {
-        SDL_CloseAudioDevice(audioDevice);
-        audioDevice = 0;
-    }
+    adlibEngine.reset();
+    c64Engine_.reset();
+    pcSpeakerSfx_.reset();
+    adlibSfx_.reset();
+    c64Sfx_.reset();
+
+    AudioOutput::Shutdown();
 
     samples.clear();
 }
@@ -845,7 +830,7 @@ void AudioManager::PlaySound(AudioSampleType type, float volume, int sampleRateO
 
     const AudioSample& sample = it->second;
 
-    if (audioDevice == 0) {
+    if (!AudioOutput::Ready()) {
         if (!reportedNoDevice) {
             reportedNoDevice = true;
             LOG_INFO("AudioManager::PlaySound - no audio device, one-shots are silent");
@@ -853,9 +838,10 @@ void AudioManager::PlaySound(AudioSampleType type, float volume, int sampleRateO
         return;
     }
 
+    const int outRate = AudioOutput::SampleRate();
     SDL_AudioStream* stream = SDL_NewAudioStream(
         AUDIO_S8, 1, sampleRateOverride > 0 ? sampleRateOverride : static_cast<int>(sample.sampleRate),
-        AUDIO_S16SYS, 2, 22050                              // Dest: 16-bit stereo at 22050 Hz
+        AUDIO_S16SYS, 2, outRate
     );
 
     if (!stream) {
@@ -881,8 +867,8 @@ void AudioManager::PlaySound(AudioSampleType type, float volume, int sampleRateO
                 convertedData[i] = static_cast<int16_t>(convertedData[i] * effectiveVolume);
             }
 
-            SDL_QueueAudio(audioDevice, convertedData.data(), got);
-            record_tap::Write("samples", 22050, 2, convertedData.data(), got);
+            AudioOutput::Queue(convertedData.data(), got / 4);
+            record_tap::Write("samples", outRate, 2, convertedData.data(), got);
         }
     }
 
@@ -1466,31 +1452,14 @@ void AudioManager::PauseAll() {
     allPaused_ = true;
     musicWasPlaying_ = HasActiveMusic() && !IsMusicPaused();
     if (musicWasPlaying_) PauseMusic();
-    // Every sample, engine and effect output is frozen where it is; only those that were running resume.
-    const SDL_AudioDeviceID devices[] = {
-        audioDevice,
-        engineSound ? engineSound->Device() : 0,
-        adlibEngine ? adlibEngine->Device() : 0,
-        c64Engine_ ? c64Engine_->Device() : 0,
-        pcSpeakerSfx_ ? pcSpeakerSfx_->Device() : 0,
-        adlibSfx_ ? adlibSfx_->Device() : 0,
-        c64Sfx_ ? c64Sfx_->Device() : 0,
-    };
-    pausedDevices_.clear();
-    for (SDL_AudioDeviceID id : devices) {
-        if (id != 0 && SDL_GetAudioDeviceStatus(id) == SDL_AUDIO_PLAYING) {
-            SDL_PauseAudioDevice(id, 1);
-            pausedDevices_.push_back(id);
-        }
-    }
+    AudioOutput::SetPaused(true);
 }
 
 void AudioManager::ResumeAll() {
     if (!allPaused_) return;
     allPaused_ = false;
+    AudioOutput::SetPaused(false);
     if (musicWasPlaying_) ResumeMusic();
-    for (SDL_AudioDeviceID id : pausedDevices_) SDL_PauseAudioDevice(id, 0);
-    pausedDevices_.clear();
 }
 
 bool AudioManager::IsMusicPaused() const {

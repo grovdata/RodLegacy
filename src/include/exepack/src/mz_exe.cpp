@@ -9,13 +9,15 @@ namespace {
 constexpr std::uint16_t kMagic = 0x5a4d;
 constexpr std::uint16_t kHeaderLen = 28;
 
+// Byte-wise so big-endian hosts (MorphOS) do not mis-read MZ headers.
 std::uint16_t read_le16(const std::uint8_t* p) {
-    std::uint16_t v;
-    std::memcpy(&v, p, 2);
-    return v;
+    return static_cast<std::uint16_t>(p[0] | (static_cast<std::uint16_t>(p[1]) << 8));
 }
 
-void write_le16(std::uint8_t* p, std::uint16_t v) { std::memcpy(p, &v, 2); }
+void write_le16(std::uint8_t* p, std::uint16_t v) {
+    p[0] = static_cast<std::uint8_t>(v & 0xff);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xff);
+}
 
 std::size_t pages_512(std::size_t n) {
     if (n % 512 == 0) {
