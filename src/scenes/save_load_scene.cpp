@@ -109,21 +109,27 @@ void SaveLoadScene::ScanDisk2Samples() {
         LOG_INFO("SaveLoadScene: failed to list .sav files on disk2");
         return;
     }
+    std::vector<AdfFileData*> files(names->count, nullptr);
+    if (names->count > 0) {
+        std::vector<const char*> namePtrs(names->count);
+        for (size_t i = 0; i < names->count; ++i) namePtrs[i] = names->names[i];
+        extract_adf_files_from_buffer(disk2.data(), disk2.size(),
+                                      namePtrs.data(), files.data(), names->count);
+    }
     for (size_t i = 0; i < names->count; ++i) {
         Entry e;
         e.kind = Entry::Kind::LegacyDisk2;
         e.adfFileName = names->names[i];
 
         std::string saveName;
-        AdfFileData* data = extract_adf_file_from_buffer(disk2.data(), disk2.size(), names->names[i]);
-        if (data) {
+        if (files[i]) {
             try {
-                std::vector<uint8_t> bytes(data->data, data->data + data->size);
+                std::vector<uint8_t> bytes(files[i]->data, files[i]->data + files[i]->size);
                 saveName = SaveGameLoader::Parse(bytes).name;
             } catch (const SaveLoadError& ex) {
                 LOG_INFO("SaveLoadScene: couldn't read name from %s: %s", names->names[i], ex.what());
             }
-            free_adf_file_data(data);
+            free_adf_file_data(files[i]);
         }
         e.label = "[adf] " + LegacyLabel(names->names[i], saveName);
         disk2Samples.push_back(e);

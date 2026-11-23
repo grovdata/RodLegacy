@@ -13,6 +13,11 @@ adflib_opts.add_cmake_defines({
 # Meson's own warning_level for them directly and append -w to be sure.
 adflib_opts.set_override_option('warning_level', '0')
 adflib_opts.append_compile_args('c', ['-w'])
+# MorphOS gcc defines __powerpc__/__PPC__, which older adf_byteorder.h missed.
+# Force the PowerPC big-endian path so LITT_ENDIAN stays undefined.
+if host_machine.system() == 'morphos'
+    adflib_opts.append_compile_args('c', ['-D__POWERPC__=1'])
+endif
 
 adflib_proj = cmake.subproject('ADFlib',
     required: true,
@@ -309,9 +314,9 @@ inc_dirs = include_directories(
 )
 
 # Add compiler flags specific to GCC
-cpp_args = ['-ggdb2', '-O0', '-std=c++17', '-D_HAS_STD_BYTE=0', '-D_GLIBCXX_USE_CXX11_ABI=0',
+cpp_args = ['-ggdb2', '-Os', '-std=c++17', '-D_HAS_STD_BYTE=0', '-D_GLIBCXX_USE_CXX11_ABI=0',
             '-DRODLEGACY_VERSION="' + meson.project_version() + '"']
-c_args = ['-ggdb2', '-O0']
+c_args = ['-ggdb2', '-Os']
 
 # miniz (vendored) built as its own library with warnings suppressed, same
 # treatment as the other vendored deps (ADFlib, SDL2_image) - not our code to

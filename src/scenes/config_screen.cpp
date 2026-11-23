@@ -29,14 +29,8 @@ std::vector<ZipPackStatus> ScanDirectory(const fs::path& dir) {
         s.zipFound = fs::exists(zipPath);
         s.zipValid = false;
         if (s.zipFound) {
-            s.zipValid = true;
-            for (const std::string& entry : pack.adfContents) {
-                if (!ZipContainsFile(zipPath, entry)) {
-                    s.zipValid = false;
-                    break;
-                }
-            }
             // A pack with no required contents is valid when found.
+            s.zipValid = pack.adfContents.empty() || ZipContainsAll(zipPath, pack.adfContents);
         }
         if (!s.zipValid && !pack.adfContents.empty()) {
             s.zipValid = std::all_of(pack.adfContents.begin(), pack.adfContents.end(),

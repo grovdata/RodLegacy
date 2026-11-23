@@ -16,14 +16,10 @@ void Racing::PutPixel(SDL_Surface* s, int x, int y, SDL_Color c) {
     if (!s || x < 0 || x >= s->w || y < 0 || y >= s->h || y > hillClipY) {
         return;
     }
-    const int offset = y * s->pitch + x * s->format->BytesPerPixel;
-    Uint8* pixel = static_cast<Uint8*>(s->pixels) + offset;
-    *(pixel + s->format->Rshift / 8) = c.r;
-    *(pixel + s->format->Gshift / 8) = c.g;
-    *(pixel + s->format->Bshift / 8) = c.b;
-    if (s->format->BytesPerPixel > 3) {
-        *(pixel + s->format->Ashift / 8) = c.a;
-    }
+    // MapRGBA is endian-safe; writing via Rshift/8 is little-endian only and tints big-endian hosts.
+    const Uint32 mapped = SDL_MapRGBA(s->format, c.r, c.g, c.b, c.a);
+    Uint8* pixel = static_cast<Uint8*>(s->pixels) + y * s->pitch + x * s->format->BytesPerPixel;
+    std::memcpy(pixel, &mapped, s->format->BytesPerPixel);
 }
 
 // gaugeValue is the dial's own 0..130 input; index = value * 63 / 100.

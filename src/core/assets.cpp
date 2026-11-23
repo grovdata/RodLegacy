@@ -139,17 +139,38 @@ void AssetManager::InitMousePointers() {
     }
 }
 
-// Pulls a named file out of an ADF image already in memory. Throws
-// AssetLoadError when the image does not hold it.
-static byte_vector ExtractFromAdf(const byte_vector& adf, const char* fileName) {
-    AdfFileData* data = extract_adf_file_from_buffer(adf.data(), adf.size(), fileName);
-    if (!data) {
-        throw AssetLoadError(std::string("Failed to extract ") + fileName + " from ADF");
-    }
+static byte_vector TakeAdfBytes(AdfFileData* data) {
+    if (!data) return {};
     byte_vector result(static_cast<uint8_t*>(data->data),
                        static_cast<uint8_t*>(data->data) + data->size);
     free_adf_file_data(data);
     return result;
+}
+
+// Mount the ADF once and pull every named file. Throws AssetLoadError on mount
+// failure or when a required name is missing.
+static std::vector<byte_vector> ExtractManyFromAdf(const byte_vector& adf,
+                                                   const std::vector<const char*>& names,
+                                                   bool required = true) {
+    std::vector<AdfFileData*> raw(names.size(), nullptr);
+    if (!extract_adf_files_from_buffer(adf.data(), adf.size(), names.data(), raw.data(), names.size())) {
+        throw AssetLoadError("Failed to mount ADF image");
+    }
+    std::vector<byte_vector> out;
+    out.reserve(names.size());
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (!raw[i]) {
+            if (required) {
+                for (AdfFileData* d : raw) free_adf_file_data(d);
+                throw AssetLoadError(std::string("Failed to extract ") + names[i] + " from ADF");
+            }
+            out.emplace_back();
+            continue;
+        }
+        out.push_back(TakeAdfBytes(raw[i]));
+        raw[i] = nullptr;
+    }
+    return out;
 }
 
 static byte_vector ReadWholeFile(const fs::path& path) {
@@ -212,8 +233,9 @@ bool AssetManager::LoadGame(SrGame which, std::string* error) {
     } else if (fs::exists(zipPath)) {
         LOG_INFO("Loading %s from %s in %s", gf.displayName, gf.zipName,
                  gameBasePath.string().c_str());
-        ga.disk1Adf = ZipExtractToMemory(zipPath, disk1Name);
-        ga.disk2Adf = ZipExtractToMemory(zipPath, disk2Name);
+        auto disks = ZipExtractMany(zipPath, {disk1Name, disk2Name});
+        ga.disk1Adf = std::move(disks[0]);
+        ga.disk2Adf = std::move(disks[1]);
     } else {
         return fail(std::string("no ") + disk1Name + " / " + disk2Name + " and no " +
                     gf.zipName + " in " + gameBasePath.string());
@@ -222,22 +244,30 @@ bool AssetManager::LoadGame(SrGame which, std::string* error) {
         return fail("could not read both disk images");
     }
 
-    // The whole images stay resident anyway.
+    // The whole images stay resident anyway. Mount each ADF once.
     try {
-        ga.exe      = ExtractFromAdf(ga.disk1Adf, "Street_Rod");
-        ga.libStart = ExtractFromAdf(ga.disk1Adf, "libstart.p");
-        ga.libP     = ExtractFromAdf(ga.disk2Adf, "lib.p");
-        ga.data     = ExtractFromAdf(ga.disk2Adf, gf.dataFile);
+        if (which == SrGame::SR2) {
+            auto disk1Files = ExtractManyFromAdf(ga.disk1Adf,
+                                                 {"Street_Rod", "libstart.p", "SR2_end"}, false);
+            if (disk1Files[0].empty() || disk1Files[1].empty()) {
+                return fail("Failed to extract Street_Rod or libstart.p from ADF");
+            }
+            ga.exe = std::move(disk1Files[0]);
+            ga.libStart = std::move(disk1Files[1]);
+            ga.srEnd = std::move(disk1Files[2]);
+            if (ga.srEnd.empty()) {
+                LOG_WARN("%s: Failed to extract SR2_end from ADF, no ending", gf.displayName);
+            }
+        } else {
+            auto disk1Files = ExtractManyFromAdf(ga.disk1Adf, {"Street_Rod", "libstart.p"});
+            ga.exe = std::move(disk1Files[0]);
+            ga.libStart = std::move(disk1Files[1]);
+        }
+        auto disk2Files = ExtractManyFromAdf(ga.disk2Adf, {"lib.p", gf.dataFile});
+        ga.libP = std::move(disk2Files[0]);
+        ga.data = std::move(disk2Files[1]);
     } catch (const AssetLoadError& e) {
         return fail(e.what());
-    }
-
-    if (which == SrGame::SR2) {
-        try {
-            ga.srEnd = ExtractFromAdf(ga.disk1Adf, "SR2_end");
-        } catch (const AssetLoadError& e) {
-            LOG_WARN("%s: %s, no ending", gf.displayName, e.what());
-        }
     }
 
     ga.imageEntries = bp.ReadEntries(ga.libP);
@@ -1129,7 +1159,7 @@ bool AssetManager::GameAvailable(const fs::path& path, SrGame which) {
     }
     // Accept the game's zip containing both disks
     const fs::path zip = path / gf.zipName;
-    return fs::exists(zip) && ZipContainsFile(zip, disk1) && ZipContainsFile(zip, disk2);
+    return fs::exists(zip) && ZipContainsAll(zip, {disk1, disk2});
 }
 
 bool AssetManager::DosAvailable(const fs::path& path, SrGame which) {

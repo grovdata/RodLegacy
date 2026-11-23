@@ -36,8 +36,9 @@ static void PunchSideMirrorGlass(Bitmap* interior) {
             LOG_ERROR("Driving: door mirror glass row %d falls outside the interior bitmap", row);
             break;
         }
+        const Uint32 clear = SDL_MapRGBA(s->format, 0, 0, 0, 0);
         for (int x = g.left; x <= g.right; ++x) {
-            px[y * stride + x] = 0;   // RGBA all zero: fully transparent
+            px[y * stride + x] = clear;
         }
     }
     SDL_UnlockSurface(s);

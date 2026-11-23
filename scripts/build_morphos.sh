@@ -1,10 +1,11 @@
 #!/bin/bash
 # Cross-compile a MorphOS PPC rodlegacy binary with AmigaGCConDocker.
-# Output: build-morphos/rodlegacy
+# Output: rodlegacy-morphos.lha (binary + Ambient .info icon)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 IMAGE=walkero/amigagccondocker:mos-gcc11-1.1.0
+LHA=rodlegacy-morphos.lha
 
 docker run --rm \
     -e HOME=/tmp \
@@ -54,5 +55,13 @@ EOF
         }
         ninja -C build-morphos rodlegacy
         ppc-morphos-strip build-morphos/rodlegacy
+        # Ambient treats a sibling PNG named .info as the program icon.
+        cp data/res/icon.png build-morphos/rodlegacy.info
+
+        rm -rf /tmp/rodlegacy-lha
+        mkdir /tmp/rodlegacy-lha
+        cp build-morphos/rodlegacy build-morphos/rodlegacy.info /tmp/rodlegacy-lha/
+        rm -f '"$LHA"'
+        (cd /tmp/rodlegacy-lha && lha a /opt/code/'"$LHA"' rodlegacy rodlegacy.info)
     '
-echo "Built build-morphos/rodlegacy"
+echo "Built $LHA"

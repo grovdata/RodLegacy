@@ -46,11 +46,23 @@ bool AudioManager::Initialize(const uint8_t* disk1AdfData, size_t disk1AdfSize) 
     }
 
     if (disk1AdfData && disk1AdfSize > 0) {
-        if (!LoadAudioFromADF(disk1AdfData, disk1AdfSize, "srl0.wave")) {
-            LOG_INFO("Warning: Failed to load srl0.wave (engine loop and effects)");
-        }
-        if (!LoadAudioFromADF(disk1AdfData, disk1AdfSize, "srl1.wave")) {
-            LOG_INFO("Warning: Failed to load srl1.wave (music samples)");
+        static const char* kWaveNames[] = { "srl0.wave", "srl1.wave" };
+        AdfFileData* waves[2] = {};
+        if (extract_adf_files_from_buffer(disk1AdfData, disk1AdfSize, kWaveNames, waves, 2)) {
+            if (waves[0]) {
+                ExtractSRL0Samples(waves[0]->data, waves[0]->size);
+                free_adf_file_data(waves[0]);
+            } else {
+                LOG_INFO("Warning: Failed to load srl0.wave (engine loop and effects)");
+            }
+            if (waves[1]) {
+                ExtractSRL1Samples(waves[1]->data, waves[1]->size);
+                free_adf_file_data(waves[1]);
+            } else {
+                LOG_INFO("Warning: Failed to load srl1.wave (music samples)");
+            }
+        } else {
+            LOG_INFO("Warning: Failed to mount ADF for wave samples");
         }
     }
 
@@ -223,39 +235,39 @@ void AudioManager::PlayVictoryMusic() {
 void AudioManager::InitAmigaMusic(const uint8_t* disk1AdfData, size_t disk1AdfSize, bool sr2) {
     LOG_INFO("AmigaMusic: init from %zu byte ADF buffer", disk1AdfSize);
 
-    static const char* NOTE_NAMES[]  = { "msr.note", nullptr };
-    static const char* WAVE1_NAMES[] = { "srl1.wave", nullptr };
-    static const char* WAVE0_NAMES[] = { "srl0.wave", nullptr };
-    static const char* INS_NAMES[]   = { "srl.ins", nullptr };
-    static const char* ENV_NAMES[]   = { "srl.env", nullptr };
-
-    auto tryLoad = [&](const char** names) -> AdfFileData* {
-        for (int i = 0; names[i]; i++) {
-            AdfFileData* d = extract_adf_file_from_buffer(disk1AdfData, disk1AdfSize, names[i]);
-            if (d) {
-                LOG_INFO("AmigaMusic: loaded %s (%zu bytes)", names[i], d->size);
-                return d;
-            }
-            LOG_INFO("AmigaMusic: %s not found in ADF", names[i]);
-        }
-        return nullptr;
+    static const char* kMusicNames[] = {
+        "msr.note", "srl1.wave", "srl0.wave", "srl.ins", "srl.env"
     };
+    constexpr size_t kMusicCount = 5;
+    AdfFileData* musicFiles[kMusicCount] = {};
 
-    AdfFileData* noteFile  = tryLoad(NOTE_NAMES);
-    AdfFileData* wave1File = tryLoad(WAVE1_NAMES);
-    AdfFileData* wave0File = tryLoad(WAVE0_NAMES);
-    AdfFileData* insFile   = tryLoad(INS_NAMES);
-    AdfFileData* envFile   = tryLoad(ENV_NAMES);
+    if (!extract_adf_files_from_buffer(disk1AdfData, disk1AdfSize, kMusicNames,
+                                       musicFiles, kMusicCount)) {
+        LOG_INFO("AmigaMusic: failed to mount ADF");
+        return;
+    }
+
+    AdfFileData* noteFile  = musicFiles[0];
+    AdfFileData* wave1File = musicFiles[1];
+    AdfFileData* wave0File = musicFiles[2];
+    AdfFileData* insFile   = musicFiles[3];
+    AdfFileData* envFile   = musicFiles[4];
+
+    for (size_t i = 0; i < kMusicCount; ++i) {
+        if (musicFiles[i]) {
+            LOG_INFO("AmigaMusic: loaded %s (%zu bytes)", kMusicNames[i], musicFiles[i]->size);
+        } else {
+            LOG_INFO("AmigaMusic: %s not found in ADF", kMusicNames[i]);
+        }
+    }
 
     if (!noteFile || !wave1File || !wave0File || !insFile || !envFile) {
         LOG_INFO("AmigaMusic: required files missing (note=%d wave1=%d wave0=%d ins=%d env=%d)",
                  noteFile != nullptr, wave1File != nullptr, wave0File != nullptr,
                  insFile != nullptr, envFile != nullptr);
-        if (noteFile) free_adf_file_data(noteFile);
-        if (wave1File) free_adf_file_data(wave1File);
-        if (wave0File) free_adf_file_data(wave0File);
-        if (insFile) free_adf_file_data(insFile);
-        if (envFile) free_adf_file_data(envFile);
+        for (size_t i = 0; i < kMusicCount; ++i) {
+            free_adf_file_data(musicFiles[i]);
+        }
         return;
     }
 
@@ -267,11 +279,9 @@ void AudioManager::InitAmigaMusic(const uint8_t* disk1AdfData, size_t disk1AdfSi
         insFile->data, insFile->size,
         envFile->data, envFile->size, sr2);
 
-    free_adf_file_data(noteFile);
-    free_adf_file_data(wave1File);
-    free_adf_file_data(wave0File);
-    free_adf_file_data(insFile);
-    free_adf_file_data(envFile);
+    for (size_t i = 0; i < kMusicCount; ++i) {
+        free_adf_file_data(musicFiles[i]);
+    }
 
     if (!ok) {
         LOG_INFO("AmigaMusic: Load() failed, no Amiga music");

@@ -41,9 +41,14 @@ void free_adf_file_name_list(struct AdfFileNameList* list);
 
 struct AdfFileData* extract_adf_file_to_memory(const char *adf_path, const char *file_to_extract);
 
-// Extract a file from an ADF image held in memory (uses a temp file internally).
+// Extract a file from an ADF image held in memory (no temp file).
 struct AdfFileData* extract_adf_file_from_buffer(const unsigned char *adf_data, size_t adf_size,
                                                   const char *file_to_extract);
+
+// Mount once and extract `count` files. out[i] is NULL if names[i] is missing.
+// Returns 0 if the image cannot be mounted, 1 otherwise.
+int extract_adf_files_from_buffer(const unsigned char *adf_data, size_t adf_size,
+                                  const char *const *names, AdfFileData **out, size_t count);
 
 void free_adf_file_data(struct AdfFileData* data);
 
