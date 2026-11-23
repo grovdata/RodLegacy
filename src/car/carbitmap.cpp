@@ -200,12 +200,8 @@ void CarWheel::DrawAt(int x, int y) {
 
 CarShadow::CarShadow(int width) {
     this->width = width;
-    this->surface = sdl2::SurfacePtr(SDL_CreateRGBSurface(0, width, 4, 32,
-        0xFF000000,
-        0x00FF0000,
-        0x0000FF00,
-        0x000000FF
-    ));
+    this->surface = sdl2::SurfacePtr(
+        SDL_CreateRGBSurfaceWithFormat(0, width, 4, 32, SDL_PIXELFORMAT_RGBA32));
 }
 
 CarShadow::~CarShadow() {

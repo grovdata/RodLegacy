@@ -38,17 +38,17 @@ void Label::SetText(std::string text, bool centered, int desiredWidth) {
     
     // Padding avoids SFont clipping the last char.
     int surfaceWidth = (desiredWidth > 0) ? desiredWidth : maxWidth + kSFontClipPad;
-    
-    surface = sdl2::SurfacePtr(SDL_CreateRGBSurface(0, surfaceWidth, totalHeight, 32, 
-                                  0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000));
+
+    surface = sdl2::SurfacePtr(
+        SDL_CreateRGBSurfaceWithFormat(0, surfaceWidth, totalHeight, 32, SDL_PIXELFORMAT_RGBA32));
     SetDimensions(surfaceWidth, totalHeight);
-    
+
     SDL_FillRect(surface.get(), NULL, SDL_MapRGBA(surface->format, 0, 0, 0, 0));
-    
+
     SDL_Surface* fontSurface = font->Surface;
-    uint8_t r = (textColor >> 16) & 0xFF;
-    uint8_t g = (textColor >> 8) & 0xFF;
-    uint8_t b = textColor & 0xFF;
+    const uint8_t r = (textColor >> 16) & 0xFF;
+    const uint8_t g = (textColor >> 8) & 0xFF;
+    const uint8_t b = textColor & 0xFF;
     SDL_SetSurfaceColorMod(fontSurface, r, g, b);
     
     int yOffset = 0;

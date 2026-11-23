@@ -17,13 +17,19 @@ inline SDL_Surface* LoadSurfaceFromMemory(const unsigned char* data, size_t size
         LOG_INFO("Failed to create RWops from memory: %s", SDL_GetError());
         return nullptr;
     }
-    
+
     SDL_Surface* surface = IMG_Load_RW(rw, 1);
     if (!surface) {
         LOG_INFO("Failed to load image from memory: %s", IMG_GetError());
         return nullptr;
     }
-    
-    return surface;
+
+    SDL_Surface* rgba = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(surface);
+    if (!rgba) {
+        LOG_INFO("Failed to convert embedded image to RGBA32: %s", SDL_GetError());
+        return nullptr;
+    }
+    return rgba;
 }
 

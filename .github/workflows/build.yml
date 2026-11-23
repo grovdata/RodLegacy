@@ -19,7 +19,7 @@ jobs:
         container:
             image: debian:trixie
         env:
-            APPIMAGE_EXTRACT_AND_RUN: 1 # no FUSE inside the container
+            APPIMAGE_EXTRACT_AND_RUN: 1
 
         steps:
             - name: Install build and packaging dependencies
@@ -42,7 +42,6 @@ jobs:
               with:
                   submodules: recursive
 
-            # buildtype=release: the project defaults to debug, which is all symbols.
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: subprojects/packagecache
@@ -50,9 +49,6 @@ jobs:
 
             - run: meson setup builddir --buildtype=release
 
-            # TAG names the files; DEBVER goes in the package metadata and must
-            # start with a digit, so a sha build is the project version plus the sha
-            # rather than the bare sha.
             - name: Derive version strings
               if: startsWith(github.ref, 'refs/tags/')
               run: |
@@ -66,14 +62,12 @@ jobs:
                   ninja -C builddir rodlegacy
                   strip builddir/rodlegacy
 
-            # One staged tree, reused by every format below.
             - name: Stage install tree
               if: startsWith(github.ref, 'refs/tags/')
               run: |
                   install -Dm755 builddir/rodlegacy           stage/usr/bin/rodlegacy
                   install -Dm644 packaging/rodlegacy.desktop  stage/usr/share/applications/rodlegacy.desktop
                   install -Dm644 data/res/icon.png            stage/usr/share/icons/hicolor/512x512/apps/rodlegacy.png
-                  # install -Dm644 README.md                  stage/usr/share/doc/rodlegacy/README.md
 
             - name: Resolve runtime dependencies
               if: startsWith(github.ref, 'refs/tags/')
@@ -101,14 +95,12 @@ jobs:
                   EOF
                   fakeroot dpkg-deb --build stage "rodlegacy-${TAG}.deb"
 
-            # alien converts the deb rather than maintaining a second spec file.
             - name: Build .rpm
               if: startsWith(github.ref, 'refs/tags/')
               run: |
                   alien --to-rpm --keep-version "rodlegacy-${TAG}.deb"
                   mv rodlegacy-*.x86_64.rpm "rodlegacy-${TAG}.rpm"
 
-            # linuxdeploy copies the shared libs the ELF needs into the AppDir.
             - name: Build .AppImage
               if: startsWith(github.ref, 'refs/tags/')
               run: |
@@ -128,7 +120,6 @@ jobs:
               if: startsWith(github.ref, 'refs/tags/')
               run: |
                   mkdir -p "rodlegacy-${TAG}"
-                  # README.md left out until it is cleaned up for shipping.
                   cp builddir/rodlegacy packaging/rodlegacy.desktop data/res/icon.png "rodlegacy-${TAG}/"
                   tar czf "rodlegacy-${TAG}.tar.gz" "rodlegacy-${TAG}"
 
@@ -144,12 +135,9 @@ jobs:
 
     windows:
         runs-on: ubuntu-latest
-        # Cross toolchain image, see Dockerfile.win32.
         container:
             image: ghcr.io/grovdata/win32-builder:latest
         steps:
-            # node comes from the image - bullseye's apt node is v12 and too old for
-            # the JS actions below. Only zip is missing.
             - name: Install packaging tools
               if: startsWith(github.ref, 'refs/tags/')
               env:
@@ -237,7 +225,6 @@ jobs:
         strategy:
             matrix:
                 arch: [x86, x86_64]
-        # Cross toolchain images, see Dockerfile.haiku. x86 is the 32-bit gcc13 arch of x86_gcc2h.
         container:
             image: ghcr.io/grovdata/haiku-builder-${{ matrix.arch }}:latest
         steps:
@@ -274,3 +261,31 @@ jobs:
               with:
                   files: |
                       rodlegacy-${{ env.TAG }}-haiku-${{ matrix.arch }}.zip
+
+    morphos:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  submodules: recursive
+
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: subprojects/packagecache
+                  key: wraps-${{ hashFiles('subprojects/*.wrap') }}
+
+            - name: Build MorphOS LHA
+              run: scripts/build_morphos.sh
+
+            - name: Derive version string
+              if: startsWith(github.ref, 'refs/tags/')
+              run: |
+                  VERSION=$(python3 -c "import json;print(json.load(open('build-morphos/meson-info/intro-projectinfo.json'))['version'])")
+                  echo "TAG=$VERSION" >> "$GITHUB_ENV"
+                  mv rodlegacy-morphos.lha "rodlegacy-${VERSION}-morphos.lha"
+
+            - name: Attach to release
+              if: startsWith(github.ref, 'refs/tags/')
+              uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+              with:
+                  files: rodlegacy-${{ env.TAG }}-morphos.lha

@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstring>
+#include <cstdio>
 #include "dialogs/dos_ui.h"
 
 extern "C" {
@@ -46,6 +47,14 @@ namespace fs = std::filesystem;
 #define APP_TITLE "RodLegacy " RODLEGACY_VERSION
 
 #define SPEED (300)
+
+#if defined(__MORPHOS__)
+extern "C" {
+char *__stdiowin = "NIL:";
+char *__stderrwin = "NIL:";
+}
+static void MorphosQuietLog(void*, int, SDL_LogPriority, const char*) {}
+#endif
 
 SDL_Window *win = nullptr;
 SDL_Renderer *renderer = nullptr;
@@ -438,6 +447,15 @@ int main(int argc, char* argv[]) {
             return 0;
         }
     }
+#if defined(__MORPHOS__)
+    freopen("NIL:", "w", stdout);
+    freopen("NIL:", "w", stderr);
+    if (!debugMode) SDL_LogSetOutputFunction(MorphosQuietLog, nullptr);
+#endif
+    SDL_LogSetPriority(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_WARN);
+    if (debugMode) {
+        SDL_LogSetPriority(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_VERBOSE);
+    }
     LOG_INFO("Debug mode: %s", debugMode ? "ENABLED" : "DISABLED");
 
     SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
@@ -446,11 +464,6 @@ int main(int argc, char* argv[]) {
         LOG_INFO("error initializing SDL: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
-    }
-
-    SDL_LogSetPriority(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_WARN);
-    if (debugMode) {
-        SDL_LogSetPriority(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_VERBOSE);
     }
 
     // The command line beats config.txt; neither is saved until the Video dialog or F11 changes something.

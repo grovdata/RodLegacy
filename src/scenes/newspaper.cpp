@@ -322,9 +322,8 @@ void Newspaper::InitPageOne() {
 
     SetHeadline(HeadlineAsset(0));
 
-    uint32_t dateColor = SDL_MapRGB(surface->format, 32, 32, 32);
     // DOS: left-aligned.
-    date.Init(state.GetAssets().GetMainFont(), SrLibDos() ? 0x61 : 0, SrLibDos() ? 0x79 : 120, dateColor);
+    date.Init(state.GetAssets().GetMainFont(), SrLibDos() ? 0x61 : 0, SrLibDos() ? 0x79 : 120, 0x00202020);
     lastDateText = state.GetGameDateString();
     SetDateText();
 }
@@ -445,8 +444,7 @@ void Newspaper::CreateClassifiedAds() {
 
     for (int i = 0; i < adsPerPage; i++) {
         Label adLabel;
-        uint32_t textColor = SDL_MapRGB(surface->format, 0, 0, 0);
-        adLabel.Init(state.GetAssets().GetMainFont(), 68, 32, textColor);
+        adLabel.Init(state.GetAssets().GetMainFont(), 68, 32, 0x00000000);
         adLabel.SetVisible(false);
 
         classifiedAds.push_back(adLabel);
@@ -458,8 +456,7 @@ void Newspaper::CreateUsedCarAds() {
 
     for (int i = 0; i < adsPerPage + 1; i++) {
         Label adLabel;
-        uint32_t textColor = SDL_MapRGB(surface->format, 0, 0, 0);
-        adLabel.Init(state.GetAssets().GetMainFont(), 68, 32, textColor);
+        adLabel.Init(state.GetAssets().GetMainFont(), 68, 32, 0x00000000);
         adLabel.SetVisible(false);
 
         usedCarAds.push_back(adLabel);
@@ -651,8 +648,7 @@ void Newspaper::CreateAllAdsSurface() {
 
     {
         Label headerLabel;
-        uint32_t headerColor = SDL_MapRGB(surface->format, 32, 32, 32);
-        headerLabel.Init(mainFont, 0, currentY, headerColor);
+        headerLabel.Init(mainFont, 0, currentY, 0x00202020);
         headerLabel.SetText(autoParts, false, 184);
         headerLabel.UpdateFromSurface();
 
@@ -727,8 +723,7 @@ void Newspaper::CreateAllAdsSurface() {
 
     {
         Label headerLabel;
-        uint32_t headerColor = SDL_MapRGB(surface->format, 32, 32, 32);
-        headerLabel.Init(mainFont, 0, currentY, headerColor);
+        headerLabel.Init(mainFont, 0, currentY, 0x00202020);
         headerLabel.SetText(usedCars, false, 184);
         headerLabel.UpdateFromSurface();
 

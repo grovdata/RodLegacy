@@ -99,7 +99,7 @@ bool AudioOutput::Init() {
     }
 
     const char* driver = SDL_GetCurrentAudioDriver();
-    LOG_WARN("AudioOutput: driver=%s devices=%d",
+    LOG_INFO("AudioOutput: driver=%s devices=%d",
              driver ? driver : "(none)", SDL_GetNumAudioDevices(0));
 
     SDL_AudioSpec want = {};
@@ -136,7 +136,7 @@ bool AudioOutput::Init() {
     gQueueRead = gQueueWrite = 0;
     gPaused = false;
     SDL_PauseAudioDevice(gDevice, 0);
-    LOG_WARN("AudioOutput: opened %d Hz stereo fmt=0x%x swap=%d",
+    LOG_INFO("AudioOutput: opened %d Hz stereo fmt=0x%x swap=%d",
              gSpec.freq, gSpec.format, gSwap16 ? 1 : 0);
     return true;
 }

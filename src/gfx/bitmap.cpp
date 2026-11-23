@@ -18,7 +18,9 @@ Bitmap::Bitmap(int width, int height, int depth) {
     isVisible = true;
     rect = {0, 0, width, height};
     sourceRect = {0, 0, width, height};
-    surface = sdl2::SurfacePtr(SDL_CreateRGBSurface(0, width, height, depth, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000));
+    (void)depth;
+    surface = sdl2::SurfacePtr(
+        SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32));
     texture = sdl2::TexturePtr(SDL_CreateTextureFromSurface(renderer, surface.get()));
 }
 

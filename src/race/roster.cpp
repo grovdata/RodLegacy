@@ -3,6 +3,7 @@
 #include "parsers/carcolor.h"
 #include "core/state.h"
 #include "car/car_builder.h"
+#include "car/car_set.h"
 #include "core/utils.h"
 #include <random>
 #include <algorithm>
@@ -416,6 +417,23 @@ Opponent* Roster::GetKingOpponent(CarData& carData, const SrCarSpecEntry& kingSp
             model.offsets.offsetXDriver = hot[at + 2];
             model.offsets.offsetYDriver = hot[at + 3];
         }
+    } else {
+        const auto& entries = state.GetAssets().GetImageEntries(game);
+        if (model.sprites.body >= 0 && model.sprites.body < entries.first) {
+            model.width = entries.second[model.sprites.body].width;
+            model.height = entries.second[model.sprites.body].height;
+        }
+        const byte_vector& data = state.GetAssets().GetSrData(game);
+        const size_t offStart = sr2 ? SR2_DATA_OFFSETS_START : SR_DATA_OFFSETS_START;
+        const int kingSlot = (sr2 ? SR2_DATA_CARSPEC_ENTRY_COUNT : SR_DATA_CARSPEC_ENTRY_COUNT) - 1;
+        const size_t at = offStart + static_cast<size_t>(kingSlot) * 12;
+        if (data.size() >= at + 4) {
+            model.offsets.offsetXRearTire = data[at];
+            model.offsets.offsetXFrontTire = data[at + 1];
+            model.offsets.offsetXDriver = data[at + 2];
+            model.offsets.offsetYDriver = data[at + 3];
+        }
+        model.offsets.offsetYTires = CarSetWheelY(model.carSet, model.height);
     }
     // His body art already has the scoop.
     model.sprites.airScoop = -1;
