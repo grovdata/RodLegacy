@@ -47,6 +47,17 @@ TEST_CASE("every mapped Street Rod 2 picture is within the DOS libs") {
     CHECK(mapped > 40);
 }
 
+TEST_CASE("Street Rod 2 interface art keeps its DOS pictures") {
+    CHECK(DosSr2PictureForAmiga(SR2_ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL) == 1001);
+    CHECK(DosSr2PictureForAmiga(SR2_ROSTER_SCREEN_BUTTON_LOAD) == 1004);
+    CHECK(DosSr2PictureForAmiga(SR2_ROSTER_SCREEN_BUTTON_SAVE) == 1005);
+    CHECK(DosSr2PictureForAmiga(SR2_ROSTER_SCREEN_BUTTON_FORGET_IT) == 1006);
+    CHECK(DosSr2PictureForAmiga(SR2_KING_STREET_RODDERS) == 1209);
+    CHECK(DosSr2PictureForAmiga(SR2_SPEECH_BUBBLE_ARROW_RIGHT) == 1057);
+    CHECK(DosSr2PictureForAmiga(SR2_SPEECH_BUBBLE_ARROW_LEFT) == 1058);
+    CHECK(DosSr2PictureForAmiga(SR2_SPEECH_BUBBLE_ARROW_LEFT_TWO_ROWS) == 1059);
+}
+
 TEST_CASE("the twelve Street Rod 2 headlines are twelve DOS pictures") {
     std::set<int> pics;
     for (int id : {SR2_HEADLINE_SOVIETS_FIRST_STRIKE, SR2_HEADLINE_JUDY_GARLAND_DEAD, SR2_HEADLINE_NASA_MONKEY_IN_SPACE,

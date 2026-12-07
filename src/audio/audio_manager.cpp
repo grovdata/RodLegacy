@@ -1206,7 +1206,6 @@ void AudioManager::StopGasPumpLoop() {
 
 void AudioManager::PlayInstrumentNote(int channel, int instrument, int period, int volume) {
     if (!amigaMusic_) return;
-    amigaMusic_->SetVolume(sfxVolume_ / 10.0f);
     amigaMusic_->PlayEffectNote(channel, instrument, period, volume);
 }
 
@@ -1495,6 +1494,8 @@ int AudioManager::GetSongCount() const {
 
 void AudioManager::SetSfxVolume(int v) {
     sfxVolume_ = std::max(0, std::min(10, v));
+    if (amigaMusic_)
+        amigaMusic_->SetEffectVolume(sfxVolume_ / 10.0f);
     if (engineSound)
         engineSound->SetVolume(sfxVolume_ / 10.0f);
     if (adlibEngine)

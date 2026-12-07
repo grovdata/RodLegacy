@@ -20,17 +20,14 @@ namespace {
 }
 
 NameEntry::NameEntry()
-    : Scene((Asset){LibAssetRegular, SrLibFileAmigaLibP, DMV_SCREEN}) {}
+    : Scene(state.GetAssets().GetGame() == SrGame::SR2
+                ? Asset{LibAssetRegular, SrLibFileAmigaLibP, SR2_DMV_SCREEN, SrGame::SR2}
+                : Asset{LibAssetRegular, SrLibFileAmigaLibP, DMV_SCREEN}) {}
 
 void NameEntry::Init(bool debugMode) {
     Scene::Init(debugMode);
 
-    // DOS Street Rod 2 has its own licence.
-    if (SrLibDosSr2()) {
-        background = state.GetAssets().GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, SR2_DMV_SCREEN, SrGame::SR2});
-        background->SetVisible(true);
-    }
-    background->SetPosition(SrLibDos() ? kDosBackgroundX : kBackgroundX, kBackgroundY);
+    if (background) background->SetPosition(SrLibDos() ? kDosBackgroundX : kBackgroundX, kBackgroundY);
 
     typedName.clear();
 

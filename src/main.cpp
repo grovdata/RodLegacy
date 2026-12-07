@@ -571,8 +571,6 @@ int main(int argc, char* argv[]) {
     }
     game = picked.game;
     const bool dos = picked.dos && AssetManager::DosAvailable(gamePath, game);
-    LOG_INFO("Playing %s, %s version", SrGameGetFiles(game).displayName, dos ? "DOS" : "Amiga");
-    video::LoadAspect(dos);
 
     // After the setup screen and game picker, which draw on the renderer themselves.
     if (debugMode) {
@@ -582,6 +580,9 @@ int main(int argc, char* argv[]) {
     try {
         SDL_ShowCursor(SDL_DISABLE);
         state.Init(debugMode, gamePath, muteAudio, game, dos);
+        const bool activeDos = state.GetAssets().IsDos();
+        LOG_INFO("Playing %s, %s version", SrGameGetFiles(game).displayName, activeDos ? "DOS" : "Amiga");
+        video::LoadAspect(activeDos);
         mouse.loadPointers(state.GetAssets().GetMousePointers());
         mouse.SetPointerType(SrLibAmigaSpriteAssetMousePointerHand);
         state.MoveToScene(state.GetAssets().GetSkipIntroRef() || selfTestSave

@@ -63,8 +63,9 @@ std::string SanitiseForFilename(const std::string& name) {
 }
 
 SaveLoadScene::SaveLoadScene()
-    : Scene((Asset){LibAssetRegular, SrLibFileAmigaLibP,
-                    ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL}) {}
+    : Scene(state.GetAssets().GetGame() == SrGame::SR2
+                ? Asset{LibAssetRegular, SrLibFileAmigaLibP, SR2_ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL, SrGame::SR2}
+                : Asset{LibAssetRegular, SrLibFileAmigaLibP, ROSTER_SCREEN_CALIFORNIA_HIGHWAY_PATROL}) {}
 
 void SaveLoadScene::Init(bool debugMode) {
     Scene::Init(debugMode);
@@ -198,12 +199,14 @@ void SaveLoadScene::RebuildList() {
 void SaveLoadScene::BuildDialog() {
     AssetManager& assets = state.GetAssets();
     const bool saving = (mode == Mode::Save);
-
-    Bitmap* actionSprite = assets.GetBitmapAsset(
-        {LibAssetRegular, SrLibFileAmigaLibP,
-         saving ? ROSTER_SCREEN_BUTTON_SAVE : ROSTER_SCREEN_BUTTON_LOAD});
-    Bitmap* forgetSprite = assets.GetBitmapAsset(
-        {LibAssetRegular, SrLibFileAmigaLibP, ROSTER_SCREEN_BUTTON_FORGET_IT});
+    const SrGame game = assets.GetGame();
+    const int actionId = game == SrGame::SR2
+        ? int(saving ? SR2_ROSTER_SCREEN_BUTTON_SAVE : SR2_ROSTER_SCREEN_BUTTON_LOAD)
+        : int(saving ? ROSTER_SCREEN_BUTTON_SAVE : ROSTER_SCREEN_BUTTON_LOAD);
+    const int forgetId = game == SrGame::SR2
+        ? int(SR2_ROSTER_SCREEN_BUTTON_FORGET_IT) : int(ROSTER_SCREEN_BUTTON_FORGET_IT);
+    Bitmap* actionSprite = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, actionId, game});
+    Bitmap* forgetSprite = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, forgetId, game});
 
     const char* actionText = saving ? "Save it" : "Load it";
 

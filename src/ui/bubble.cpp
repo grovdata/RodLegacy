@@ -44,8 +44,8 @@ void Bubble::ApplyStyle(BubbleStyle style) {
             break;
     }
 
-    Asset bubbleAsset = {LibAssetRegular, SrLibFileAmigaLibP, bubbleAssetId};
-    bubble = state.GetAssets().GetBitmapAsset(bubbleAsset);
+    AssetManager& assets = state.GetAssets();
+    bubble = assets.GetBitmapAsset({LibAssetRegular, SrLibFileAmigaLibP, bubbleAssetId, assets.GetGame()});
     bubble->SetVisible(true);
     bubble->SetPosition(xPos, yPos);
 }

@@ -446,7 +446,6 @@ void AssetManager::Init(const fs::path& validatedPath, bool muteAudio, SrGame wh
     try {
         game = whichGame;
         dos = dosVersion;
-        g_dosPaints = dos;
         gameBasePath = validatedPath;
         dataPath = gameBasePath;
         InitFonts();
@@ -456,7 +455,6 @@ void AssetManager::Init(const fs::path& validatedPath, bool muteAudio, SrGame wh
         LoadAmigaFontFromExe();
         InitStockPalettes();
         InitAudio(muteAudio);
-        LoadSettings();
     } catch (const AssetLoadError& e) {
         LOG_ERROR("Failed to initialize asset manager: %s", e.what());
         throw;
@@ -495,6 +493,8 @@ void AssetManager::ReadAssets() {
         }
 
         InitDosArt();
+        g_dosPaints = dos;
+        LoadSettings();
 
         LoadCarDecals();
 
@@ -766,7 +766,8 @@ void AssetManager::InitDosArt() {
     dosHotData = load(sr2 ? "SR2_DATA" : "HOT_DATA");
     dosSr2Shp = sr2 ? load("SR2_SHP") : byte_vector{};
     if (dosLib1.empty() || dosLib2.empty() || dosHotData.empty() || (sr2 && dosLib3.empty())) {
-        LOG_WARN("DOS graphics need %s, using the Amiga art", zipName);
+        LOG_WARN("DOS files missing from %s or the game folder, using Amiga mode", zipName);
+        dos = false;
         return;
     }
     dosLib1Entries = bp.ReadEntriesDOS(dosLib1, sr2);
@@ -1181,9 +1182,20 @@ bool AssetManager::DosAvailable(const fs::path& path, SrGame which) {
     if (!GameAvailable(path, which)) return false;
     const bool sr2 = which == SrGame::SR2;
     const char* data = sr2 ? "SR2_DATA" : "HOT_DATA";
-    if (fs::exists(path / "LIB1") && fs::exists(path / data)) return true;
+    std::vector<std::string> zipEntries;
+    for (const char* name : {"LIB1", "LIB2", data, sr2 ? "LIB3" : nullptr}) {
+        if (!name) continue;
+        const fs::path file = path / name;
+        if (fs::exists(file)) {
+            std::error_code ec;
+            if (!fs::is_regular_file(file, ec) || fs::file_size(file, ec) == 0 || ec) return false;
+        } else {
+            zipEntries.push_back(std::string(sr2 ? "" : "SR1/") + name);
+        }
+    }
+    if (zipEntries.empty()) return true;
     const fs::path zip = path / (sr2 ? "sr2pc.zip" : "sr1pc.zip");
-    return fs::exists(zip) && ZipContainsFile(zip, std::string(sr2 ? "" : "SR1/") + data);
+    return fs::exists(zip) && ZipContainsAll(zip, zipEntries);
 }
 
 bool AssetManager::ValidateGamePath(const fs::path& path) {

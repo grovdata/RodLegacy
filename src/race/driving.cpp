@@ -1071,7 +1071,7 @@ void Driving::ShowWreckDialog(const srrace::RaceEndContext& ctx) {
 
 // The sim wears a copy of the setup, so its wear is written back here.
 void Driving::ApplyRaceWear() {
-    Car* car = state.GetCurrentCar();
+    Car* car = raceCar.get();
     if (!car || !racing) return;
     car->AddEngineWearRaw(racing->PlayerEngineWearDelta());
     car->AddGearboxWearRaw(racing->PlayerTransWearDelta());
@@ -1101,7 +1101,7 @@ void Driving::ApplyRaceWear() {
 // The original fits a new set on the spot: a spare if there is one, otherwise $50 (bankroll floored at zero).
 // Returns what is still owed.
 int Driving::ApplyBlownTires() {
-    Car* car = state.GetCurrentCar();
+    Car* car = raceCar.get();
     if (!car) return 0;
 
     const auto& spares = state.GetSpareTires();
@@ -1141,7 +1141,8 @@ void Driving::SettleRace(RaceOutcome outcome) {
     const int speedingFine = busted ? racing->SpeedingFine() : 0;
 
     // A ticket or a jumped light still counts the race, but leaves the stake alone.
-    raceEndPendingKing = state.OnRaceFinished(raceType, won, srrace::SettlesBet(endCtx));
+    const bool settlesBet = srrace::SettlesBet(endCtx);
+    raceEndPendingKing = state.OnRaceFinished(raceType, won, settlesBet);
     // A grudge round reports back to the night, whose verdict replaces the race-end line.
     if (raceType == RaceType::Grudge && state.GetGrudgeNight() != nullptr) {
         const bool failed = (endCtx.endFlags & srrace::END_FAILURE_MASK) != 0;
@@ -1151,23 +1152,20 @@ void Driving::SettleRace(RaceOutcome outcome) {
         grudgeResultLine = state.GetGrudgeNight()->ResultMessage();
     }
     racing->ResetRaceOutcome();
-    if (state.GetAssets().GetGame() == SrGame::SR2) {
-        // DOS ignition timing does not drift.
-        Car* car = state.GetCurrentCar();
-        if (car && !srrace::Sr2Dos()) car->SetSr2Tune(Sr2DriftTune(car->GetSr2Tune(), RandomEngine()));
-    }
-    state.BurnFuel(
-        raceType == RaceType::Drag     ? State::FUEL_PER_DRAG_RACE_TENTHS
-      : raceType == RaceType::Aqueduct ? State::FUEL_PER_AQUEDUCT_RACE_TENTHS
-                                       : State::FUEL_PER_ROAD_RACE_TENTHS);
-
-    ApplyRaceWear();
     // What a fresh set left unpaid if the $50 could not be covered.
     int tireDebt = 0;
-    if (endCtx.tiresBlown) {
-        tireDebt = ApplyBlownTires();
+    if (raceCar && (won || !endCtx.isPinkSlip || !settlesBet)) {
+        if (state.GetAssets().GetGame() == SrGame::SR2 && !srrace::Sr2Dos()) {
+            raceCar->SetSr2Tune(Sr2DriftTune(raceCar->GetSr2Tune(), RandomEngine()));
+        }
+        const int fuel = raceType == RaceType::Drag ? State::FUEL_PER_DRAG_RACE_TENTHS
+                       : raceType == RaceType::Aqueduct ? State::FUEL_PER_AQUEDUCT_RACE_TENTHS
+                                                        : State::FUEL_PER_ROAD_RACE_TENTHS;
+        raceCar->SetFuelTenths(std::max(0, raceCar->GetFuelTenths() - fuel));
+        ApplyRaceWear();
+        if (endCtx.tiresBlown) tireDebt = ApplyBlownTires();
+        ApplyDrivetrainDamage(endCtx.endFlags);
     }
-    ApplyDrivetrainDamage(endCtx.endFlags);
 
     // Tires first, then the fine; any unpaid tire debt is billed on top of the ticket.
     if (busted) {
@@ -1190,7 +1188,7 @@ void Driving::SettleRace(RaceOutcome outcome) {
                            crash == srrace::CrashOutcome::Forfeited ||
                            drivetrainFailed ||
                            tireDebt > 0 ||
-                           (endCtx.isPinkSlip && srrace::SettlesBet(endCtx)));
+                           (endCtx.isPinkSlip && settlesBet));
 
     // After the bet is settled.
     if (crash == srrace::CrashOutcome::Totaled) {
@@ -1224,7 +1222,7 @@ void Driving::SettleRace(RaceOutcome outcome) {
 }
 
 void Driving::ApplyDrivetrainDamage(uint16_t endFlags) {
-    Car* car = state.GetCurrentCar();
+    Car* car = raceCar.get();
     if (!car) return;
     if (endFlags & (srrace::END_ENGINE_BLOWN | srrace::END_TRANS_DROPPED)) {
         if (AudioManager* am = state.GetAssets().GetAudioManager()) am->PlaySound(AudioSampleType::DRIVETRAIN_BLOWN);

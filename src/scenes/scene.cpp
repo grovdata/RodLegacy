@@ -54,7 +54,7 @@ void Scene::Init(bool initialDebugMode) {
     
     if (backgroundAsset.id != 0) {
         background = state.GetAssets().GetBitmapAsset(backgroundAsset);
-        background->SetVisible(true);
+        if (background) background->SetVisible(true);
     } else {
         background = nullptr;
     }

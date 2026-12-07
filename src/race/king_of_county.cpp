@@ -15,7 +15,9 @@ static constexpr Uint64 CARET_BLINK_MS = 500;
 static constexpr uint32_t COLOR_TEXT  = 0xFF222222;
 
 KingOfCounty::KingOfCounty(bool wonGame)
-    : Scene((Asset){LibAssetRegular, SrLibFileAmigaLibP, KING_STREET_RODDERS}),
+    : Scene(state.GetAssets().GetGame() == SrGame::SR2
+                ? Asset{LibAssetRegular, SrLibFileAmigaLibP, SR2_KING_STREET_RODDERS, SrGame::SR2}
+                : Asset{LibAssetRegular, SrLibFileAmigaLibP, KING_STREET_RODDERS}),
       wonGame(wonGame) {}
 
 void KingOfCounty::Init(bool debugMode) {

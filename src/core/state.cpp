@@ -134,8 +134,8 @@ void State::CreateScenes() {
     nameEntry->Init(debugMode);
     saveLoad->Init(debugMode);
     gameOverMenu->Init(debugMode);
-    ending->Init(debugMode);
-    sr2Ending->Init(debugMode);
+    if (assets.GetGame() == SrGame::SR2) sr2Ending->Init(debugMode);
+    else ending->Init(debugMode);
     intro->Init(debugMode);
     grudgeNight->Init(debugMode);
 #ifdef RODLEGACY_DEBUG_UI
@@ -632,7 +632,8 @@ bool State::LoadSaveGame(const fs::path& path) {
     reputation.drag_rep        = loaded.dragRep;
     reputation.road_rep        = loaded.roadRep;
     reputation.last_race_won   = loaded.lastRaceWon;
-    kingQualifierWon           = loaded.lastRaceWon;
+    kingQualifierWon           = false;
+    kingListed                 = false;
 
     std::string savedName = loaded.name;
     while (!savedName.empty() && savedName.back() == ' ') savedName.pop_back();

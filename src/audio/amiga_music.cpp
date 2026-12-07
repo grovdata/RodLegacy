@@ -129,10 +129,8 @@ void AmigaMusic::PlayArrangement(int index, int ciaPeriod,
 void AmigaMusic::PlayEffectNote(int channel, int instrument, int period, int volume) {
     if (!loaded_.load() || channel < 0 || channel >= 4) return;
     AudioOutput::Lock();
-    ChannelState& c = channel_[channel];
-    c.instrument = instrument;
-    c.note_volume = std::clamp(volume, 0, 64);
-    StartSample(channel, period, kIdleMasterVolume);
+    StartSample(channel_[channel], instrument, std::clamp(volume, 0, 64),
+                period, kIdleMasterVolume, true);
     AudioOutput::Unlock();
 }
 
@@ -161,6 +159,10 @@ bool AmigaMusic::IsPaused() const {
 void AmigaMusic::SetVolume(float volume) {
     volume = std::clamp(volume, 0.0f, 1.0f);
     volume_scale_.store(volume);
+}
+
+void AmigaMusic::SetEffectVolume(float volume) {
+    effect_volume_scale_.store(std::clamp(volume, 0.0f, 1.0f));
 }
 
 void AmigaMusic::MixerFill(void* userdata, int16_t* stereo, int frames) {
@@ -206,6 +208,8 @@ void AmigaMusic::FillBuffer(int16_t* buffer, int frames) {
             samples_per_irq = static_cast<double>(sample_rate_) / irq_hz;
         }
 
+        const float musicGain = volume_scale_.load();
+        const float effectGain = effect_volume_scale_.load();
         float mix = 0.0f;
         for (int ch = 0; ch < 4; ch++) {
             ChannelState& c = channel_[ch];
@@ -217,7 +221,7 @@ void AmigaMusic::FillBuffer(int16_t* buffer, int frames) {
             }
             float s = static_cast<float>(c.sample_ptr[idx]) / 128.0f;
             float v = static_cast<float>(c.env.volume) / 64.0f;
-            mix += s * v;
+            mix += s * v * (c.sample_is_effect ? effectGain : musicGain);
             c.sample_pos += c.sample_step;
             if (static_cast<int>(c.sample_pos) >= c.sample_len) {
                 if (c.loop) {
@@ -228,7 +232,6 @@ void AmigaMusic::FillBuffer(int16_t* buffer, int frames) {
             }
         }
 
-        mix *= volume_scale_.load();
         mix = std::clamp(mix, -1.0f, 1.0f);
         buffer[i] = static_cast<int16_t>(mix * 32767.0f);
     }
@@ -413,17 +416,18 @@ void AmigaMusic::HandleControlByte(int ch_index, uint8_t cmd) {
 }
 
 void AmigaMusic::StartNote(int ch_index, int note_byte) {
-    StartSample(ch_index, NoteToPeriod(note_byte + global_transpose_), master_volume_);
+    ChannelState& c = channel_[ch_index];
+    StartSample(c, c.instrument, c.note_volume, NoteToPeriod(note_byte + global_transpose_),
+                master_volume_, false);
     // MusicTick zeroes the volume after MusicPlayNote; the envelope's first
     // segment, in the same interrupt, brings it up.
-    channel_[ch_index].env.volume = 0;
+    c.env.volume = 0;
 }
 
-void AmigaMusic::StartSample(int ch_index, int period, int master) {
-    ChannelState& c = channel_[ch_index];
-    if (c.instrument < 0 || static_cast<size_t>(c.instrument) >= instruments_.size()) return;
+void AmigaMusic::StartSample(ChannelState& c, int instrument, int volume, int period, int master, bool effect) {
+    if (instrument < 0 || static_cast<size_t>(instrument) >= instruments_.size()) return;
 
-    const InstrumentDef& inst = instruments_[static_cast<size_t>(c.instrument)];
+    const InstrumentDef& inst = instruments_[static_cast<size_t>(instrument)];
     if (inst.bank_index > 1) return;
 
     const std::vector<int8_t>& bank = wave_bank_[inst.bank_index];
@@ -438,12 +442,13 @@ void AmigaMusic::StartSample(int ch_index, int period, int master) {
     c.sample_pos = 0.0;
     c.sample_step = PeriodToStep(period);
     c.sample_active = (c.sample_len > 0);
+    c.sample_is_effect = effect;
     c.has_env = inst.env_index < envelopes_.size();
     if (c.has_env) {
         const int prevLast = inst.env_index > 0 ? envelopes_[inst.env_index - 1].points[15] : 0;
-        c.env.Start(envelopes_[inst.env_index].points, prevLast, c.note_volume, master);
+        c.env.Start(envelopes_[inst.env_index].points, prevLast, volume, master);
     } else {
-        c.env.volume = (c.note_volume * master) / 15;
+        c.env.volume = (volume * master) / 15;
     }
 }
 

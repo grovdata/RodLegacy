@@ -45,6 +45,7 @@ public:
     void Resume();
     bool IsPaused() const;
     void SetVolume(float volume);
+    void SetEffectVolume(float volume);
 
 private:
     struct InstrumentDef {
@@ -66,6 +67,7 @@ private:
         int note_volume = 64;
 
         bool sample_active = false;
+        bool sample_is_effect = false;
         const int8_t* sample_ptr = nullptr;
         int sample_len = 0;
         double sample_pos = 0.0;
@@ -86,7 +88,7 @@ private:
     void MusicTick();
     void HandleControlByte(int ch_index, uint8_t cmd);
     void StartNote(int ch_index, int note_byte);
-    void StartSample(int ch_index, int period, int master);
+    void StartSample(ChannelState& channel, int instrument, int volume, int period, int master, bool effect);
     void AdvanceArrangement();
     bool ResetState();
 
@@ -120,6 +122,7 @@ private:
     std::atomic<bool> playing_ {false};
     std::atomic<bool> paused_ {false};
     std::atomic<float> volume_scale_ {0.8f};
+    std::atomic<float> effect_volume_scale_ {0.8f};
 
     int sourceId_ = -1;
 };
