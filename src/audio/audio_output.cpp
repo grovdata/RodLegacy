@@ -115,10 +115,10 @@ bool AudioOutput::Init() {
     want.callback = Callback;
 
     SDL_AudioSpec got = {};
+    // Keep the mixer callback in S16 and let SDL convert to the device format.
     gDevice = SDL_OpenAudioDevice(nullptr, 0, &want, &got,
                                   SDL_AUDIO_ALLOW_FREQUENCY_CHANGE |
-                                  SDL_AUDIO_ALLOW_SAMPLES_CHANGE |
-                                  SDL_AUDIO_ALLOW_FORMAT_CHANGE);
+                                  SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
     if (gDevice == 0) {
         LOG_WARN("AudioOutput: OpenAudioDevice failed: %s", SDL_GetError());
         return false;
